@@ -5,6 +5,7 @@
 class AppSettings;
 
 QT_BEGIN_NAMESPACE
+class QKeySequenceEdit;
 class QLineEdit;
 QT_END_NAMESPACE
 
@@ -24,6 +25,7 @@ private slots:
     void detectTerminal();
     void detectAgentIde();
     void clearRecentHistory();
+    void resetNavigationDefaults();
     void save();
 
 private:
@@ -32,4 +34,14 @@ private:
     QLineEdit *m_ideEdit = nullptr;
     QLineEdit *m_terminalEdit = nullptr;
     QLineEdit *m_openCodeEdit = nullptr;
+
+    QKeySequenceEdit *m_keyPaneGroups = nullptr;
+    QKeySequenceEdit *m_keyPaneProjects = nullptr;
+    QKeySequenceEdit *m_keyMoveUp = nullptr;
+    QKeySequenceEdit *m_keyMoveDown = nullptr;
+    QKeySequenceEdit *m_keyPrevAction = nullptr;
+    QKeySequenceEdit *m_keyNextAction = nullptr;
+    QKeySequenceEdit *m_keyConfirm = nullptr;
+    QKeySequenceEdit *m_keyPrevGroup = nullptr;
+    QKeySequenceEdit *m_keyNextGroup = nullptr;
 };

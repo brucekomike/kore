@@ -16,6 +16,7 @@ AppVersion={#MyAppVersion}
 DefaultDirName={code:GetDefaultPortableDir}
 OutputDir={#OutputDir}
 OutputBaseFilename=kore-windows-portable
+SetupIconFile=..\assets\icons\icon.ico
 Compression=lzma
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible

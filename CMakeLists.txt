@@ -30,6 +30,12 @@ add_library(kore_core STATIC
     src/ProjectScanner.cpp
     src/AppSettings.h
     src/AppSettings.cpp
+    src/RustDeskBackupManager.h
+    src/RustDeskBackupManager.cpp
+    src/RepoBackupManager.h
+    src/RepoBackupManager.cpp
+    src/ConfigBackupManager.h
+    src/ConfigBackupManager.cpp
 )
 
 target_include_directories(kore_core PUBLIC src)
@@ -41,11 +47,26 @@ add_executable(kore
     src/MainWindow.cpp
     src/SettingsDialog.h
     src/SettingsDialog.cpp
+    src/RustDeskBackupDialog.h
+    src/RustDeskBackupDialog.cpp
+    src/RepoBackupDialog.h
+    src/RepoBackupDialog.cpp
+    src/BackupCenterDialog.h
+    src/BackupCenterDialog.cpp
     src/resources.qrc
 )
 
 if(APPLE)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/icon.icns")
+    set(MACOS_ICNS_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/icon.icns")
+    if(NOT EXISTS "${MACOS_ICNS_PATH}" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/generate-icns.sh")
+        execute_process(
+            COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/packaging/generate-icns.sh"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            RESULT_VARIABLE ICNS_GEN_RESULT
+        )
+    endif()
+
+    if(EXISTS "${MACOS_ICNS_PATH}")
         set(MACOS_ICON_SOURCE assets/icons/icon.icns)
         set(MACOS_ICON_FILE icon.icns)
     else()
@@ -64,6 +85,10 @@ if(APPLE)
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
     )
+elseif(WIN32)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/icon.ico")
+        target_sources(kore PRIVATE packaging/kore.rc)
+    endif()
 endif()
 
 target_link_libraries(kore PRIVATE kore_core Qt${QT_VERSION_MAJOR}::Widgets)

@@ -1,9 +1,24 @@
 #pragma once
 
 #include <QDateTime>
+#include <QKeySequence>
 #include <QSettings>
 #include <QString>
 #include <QStringList>
+
+// Customizable game-style keyboard navigation bindings.
+struct NavigationKeybindings
+{
+    QKeySequence paneGroups = QKeySequence(Qt::Key_Q);
+    QKeySequence paneProjects = QKeySequence(Qt::Key_E);
+    QKeySequence moveUp = QKeySequence(Qt::Key_W);
+    QKeySequence moveDown = QKeySequence(Qt::Key_S);
+    QKeySequence prevAction = QKeySequence(Qt::Key_A);
+    QKeySequence nextAction = QKeySequence(Qt::Key_D);
+    QKeySequence confirm = QKeySequence(Qt::Key_Space);
+    QKeySequence prevGroup = QKeySequence(Qt::Key_PageUp);
+    QKeySequence nextGroup = QKeySequence(Qt::Key_PageDown);
+};
 
 // Persists user configuration and usage history for kore using QSettings
 // (native platform storage: registry on Windows, plist on macOS, ini on
@@ -53,6 +68,10 @@ public:
 
     // Platform-appropriate default command for opening a CLI.
     static QString defaultTerminalCommand();
+
+    // Game-style keyboard navigation bindings.
+    NavigationKeybindings navigationKeybindings() const;
+    void setNavigationKeybindings(const NavigationKeybindings &bindings);
 
 private:
     QSettings m_settings;

@@ -2,6 +2,41 @@
 
 set -eu
 
+render_png() {
+    src="$1"
+    size="$2"
+    dst="$3"
+
+    if command -v sips >/dev/null 2>&1; then
+        if sips -s format png -z "$size" "$size" "$src" --out "$dst" >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+    if command -v rsvg-convert >/dev/null 2>&1; then
+        if rsvg-convert -w "$size" -h "$size" "$src" -o "$dst"; then
+            return 0
+        fi
+    fi
+    if command -v inkscape >/dev/null 2>&1; then
+        if inkscape -w "$size" -h "$size" "$src" -o "$dst" >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+    if command -v magick >/dev/null 2>&1; then
+        if magick -background none "$src" -resize "${size}x${size}" "$dst"; then
+            return 0
+        fi
+    fi
+    if command -v svg2png >/dev/null 2>&1; then
+        if svg2png -w "$size" -h "$size" "$src" "$dst"; then
+            return 0
+        fi
+    fi
+
+    echo "Error: No suitable SVG to PNG converter found (tested: sips, rsvg-convert, inkscape, magick, svg2png)" >&2
+    return 1
+}
+
 if [ "$#" -eq 0 ]; then
     set -- assets/icons/icon.svg
 fi
@@ -30,7 +65,7 @@ for svg in "$@"; do
     do
         size=${params%%,*}
         label=${params#*,}
-        svg2png -w "$size" -h "$size" "$svg" "$iconset/icon_$label.png"
+        render_png "$svg" "$size" "$iconset/icon_$label.png"
     done
 
     iconutil -c icns "$iconset" -o "$output"

@@ -4,8 +4,11 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QGridLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -59,6 +62,58 @@ SettingsDialog::SettingsDialog(AppSettings *settings, QWidget *parent)
 
     layout->addLayout(form);
     layout->addWidget(new QLabel(tr("Use %1 as a placeholder for the project path; it is automatically shell-quoted, so do not add your own quotes around it.").arg(QStringLiteral("%1")), this));
+
+    // Game-style navigation keybindings
+    auto *navGroup = new QGroupBox(tr("Game-Style Keyboard Navigation"), this);
+    auto *navLayout = new QVBoxLayout(navGroup);
+    auto *navGrid = new QGridLayout();
+    const NavigationKeybindings kb = m_settings->navigationKeybindings();
+
+    auto makeKeyEdit = [this](const QKeySequence &seq) {
+        auto *edit = new QKeySequenceEdit(seq, this);
+        edit->setMaximumSequenceLength(1);
+        return edit;
+    };
+
+    m_keyPaneGroups = makeKeyEdit(kb.paneGroups);
+    m_keyPaneProjects = makeKeyEdit(kb.paneProjects);
+    m_keyMoveUp = makeKeyEdit(kb.moveUp);
+    m_keyMoveDown = makeKeyEdit(kb.moveDown);
+    m_keyPrevAction = makeKeyEdit(kb.prevAction);
+    m_keyNextAction = makeKeyEdit(kb.nextAction);
+    m_keyConfirm = makeKeyEdit(kb.confirm);
+    m_keyPrevGroup = makeKeyEdit(kb.prevGroup);
+    m_keyNextGroup = makeKeyEdit(kb.nextGroup);
+
+    navGrid->addWidget(new QLabel(tr("Focus Groups:"), this), 0, 0);
+    navGrid->addWidget(m_keyPaneGroups, 0, 1);
+    navGrid->addWidget(new QLabel(tr("Focus Projects:"), this), 0, 2);
+    navGrid->addWidget(m_keyPaneProjects, 0, 3);
+
+    navGrid->addWidget(new QLabel(tr("Move Up:"), this), 1, 0);
+    navGrid->addWidget(m_keyMoveUp, 1, 1);
+    navGrid->addWidget(new QLabel(tr("Move Down:"), this), 1, 2);
+    navGrid->addWidget(m_keyMoveDown, 1, 3);
+
+    navGrid->addWidget(new QLabel(tr("Prev Action:"), this), 2, 0);
+    navGrid->addWidget(m_keyPrevAction, 2, 1);
+    navGrid->addWidget(new QLabel(tr("Next Action:"), this), 2, 2);
+    navGrid->addWidget(m_keyNextAction, 2, 3);
+
+    navGrid->addWidget(new QLabel(tr("Prev Group:"), this), 3, 0);
+    navGrid->addWidget(m_keyPrevGroup, 3, 1);
+    navGrid->addWidget(new QLabel(tr("Next Group:"), this), 3, 2);
+    navGrid->addWidget(m_keyNextGroup, 3, 3);
+
+    navGrid->addWidget(new QLabel(tr("Open / Confirm:"), this), 4, 0);
+    navGrid->addWidget(m_keyConfirm, 4, 1);
+
+    auto *resetNavBtn = new QPushButton(tr("Reset Defaults"), this);
+    connect(resetNavBtn, &QPushButton::clicked, this, &SettingsDialog::resetNavigationDefaults);
+    navGrid->addWidget(resetNavBtn, 4, 2, 1, 2);
+
+    navLayout->addLayout(navGrid);
+    layout->addWidget(navGroup);
 
     auto *clearHistoryButton = new QPushButton(tr("Clear Recent History"), this);
     connect(clearHistoryButton, &QPushButton::clicked, this, &SettingsDialog::clearRecentHistory);
@@ -120,11 +175,38 @@ void SettingsDialog::clearRecentHistory()
     }
 }
 
+void SettingsDialog::resetNavigationDefaults()
+{
+    NavigationKeybindings defaults;
+    m_keyPaneGroups->setKeySequence(defaults.paneGroups);
+    m_keyPaneProjects->setKeySequence(defaults.paneProjects);
+    m_keyMoveUp->setKeySequence(defaults.moveUp);
+    m_keyMoveDown->setKeySequence(defaults.moveDown);
+    m_keyPrevAction->setKeySequence(defaults.prevAction);
+    m_keyNextAction->setKeySequence(defaults.nextAction);
+    m_keyConfirm->setKeySequence(defaults.confirm);
+    m_keyPrevGroup->setKeySequence(defaults.prevGroup);
+    m_keyNextGroup->setKeySequence(defaults.nextGroup);
+}
+
 void SettingsDialog::save()
 {
     m_settings->setWorkspaceOverride(m_workspaceEdit->text());
     m_settings->setIdeCommand(m_ideEdit->text());
     m_settings->setTerminalCommand(m_terminalEdit->text());
     m_settings->setOpenCodeCommand(m_openCodeEdit->text());
+
+    NavigationKeybindings kb;
+    kb.paneGroups = m_keyPaneGroups->keySequence();
+    kb.paneProjects = m_keyPaneProjects->keySequence();
+    kb.moveUp = m_keyMoveUp->keySequence();
+    kb.moveDown = m_keyMoveDown->keySequence();
+    kb.prevAction = m_keyPrevAction->keySequence();
+    kb.nextAction = m_keyNextAction->keySequence();
+    kb.confirm = m_keyConfirm->keySequence();
+    kb.prevGroup = m_keyPrevGroup->keySequence();
+    kb.nextGroup = m_keyNextGroup->keySequence();
+    m_settings->setNavigationKeybindings(kb);
+
     accept();
 }

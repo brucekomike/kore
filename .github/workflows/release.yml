@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Qt
-        run: brew install qt svg2png
+        run: brew install qt
       - name: Generate macOS icon
         run: ./packaging/generate-icns.sh
       - name: Build

@@ -5,9 +5,13 @@
         <file alias="icons/cli.svg">../assets/icons/cli.svg</file>
         <file alias="icons/agent.svg">../assets/icons/agent.svg</file>
         <file alias="icons/files.svg">../assets/icons/files.svg</file>
+        <file alias="icons/rustdesk.svg">../assets/icons/rustdesk.svg</file>
+        <file alias="icons/repo-backup.svg">../assets/icons/repo-backup.svg</file>
         <file alias="icons/dark/ide.svg">../assets/icons/dark/ide.svg</file>
         <file alias="icons/dark/cli.svg">../assets/icons/dark/cli.svg</file>
         <file alias="icons/dark/agent.svg">../assets/icons/dark/agent.svg</file>
         <file alias="icons/dark/files.svg">../assets/icons/dark/files.svg</file>
+        <file alias="icons/dark/rustdesk.svg">../assets/icons/dark/rustdesk.svg</file>
+        <file alias="icons/dark/repo-backup.svg">../assets/icons/dark/repo-backup.svg</file>
     </qresource>
 </RCC>

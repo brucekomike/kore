@@ -2,15 +2,32 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QProcess>
+#include <QRegularExpression>
+#include <QSet>
 
 namespace {
 
-// Walks `path` recursively, skipping the contents of any `.git` directory
-// (which can be large and are not relevant to the user-visible size/activity
-// of a project), accumulating the total file size and the most recent
-// modification time seen.
+// Common directories to skip during workspace repository discovery
+const QSet<QString> &ignoredDirectoryNames()
+{
+    static const QSet<QString> ignored = {
+        QStringLiteral(".git"),
+        QStringLiteral(".cache"),
+        QStringLiteral(".venv"),
+        QStringLiteral("node_modules"),
+        QStringLiteral("build"),
+        QStringLiteral(".Trash"),
+        QStringLiteral(".DS_Store"),
+        QStringLiteral("DerivedData")
+    };
+    return ignored;
+}
+
+// Walks `path` recursively, skipping the contents of any `.git` directory,
+// accumulating the total file size and the most recent modification time seen.
 void walkDirectory(const QString &path, qint64 &totalSize, QDateTime &latestModified)
 {
     QDir dir(path);
@@ -31,11 +48,50 @@ void walkDirectory(const QString &path, qint64 &totalSize, QDateTime &latestModi
     }
 }
 
+// Fast read of git config and HEAD from the .git directory
+QString readGitConfigValue(const QString &gitPath, const QString &section, const QString &key)
+{
+    QString configFilePath = gitPath + QStringLiteral("/config");
+    // Handle worktree/submodule gitdir file
+    QFileInfo fi(gitPath);
+    if (fi.isFile()) {
+        QFile file(gitPath);
+        if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const QString line = QString::fromUtf8(file.readLine()).trimmed();
+            if (line.startsWith(QStringLiteral("gitdir:"))) {
+                QString target = line.mid(7).trimmed();
+                if (QFileInfo(target).isRelative()) {
+                    target = QDir(fi.path()).filePath(target);
+                }
+                configFilePath = target + QStringLiteral("/config");
+            }
+        }
+    }
+
+    QFile configFile(configFilePath);
+    if (!configFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return QString();
+    }
+
+    const QString content = QString::fromUtf8(configFile.readAll());
+    // Match [section] followed by key = value
+    const QRegularExpression re(
+        QStringLiteral(R"(\[%1\][^\[]*?^\s*%2\s*=\s*([^\r\n#]+))").arg(QRegularExpression::escape(section), QRegularExpression::escape(key)),
+        QRegularExpression::MultilineOption);
+
+    const QRegularExpressionMatch m = re.match(content);
+    if (m.hasMatch()) {
+        return m.captured(1).trimmed();
+    }
+    return QString();
+}
+
 } // namespace
 
 bool ProjectScanner::isGitRepository(const QString &path)
 {
-    return QFileInfo::exists(path + QStringLiteral("/.git"));
+    const QString gitEntry = path + QStringLiteral("/.git");
+    return QFileInfo::exists(gitEntry);
 }
 
 qint64 ProjectScanner::directorySize(const QString &path)
@@ -64,6 +120,134 @@ QDateTime ProjectScanner::lastCommitTime(const QString &path)
     return QDateTime::fromString(output, Qt::ISODate);
 }
 
+QString ProjectScanner::gitRemoteUrl(const QString &path)
+{
+    // Try fast config read first
+    QString url = readGitConfigValue(path + QStringLiteral("/.git"), QStringLiteral("remote \"origin\""), QStringLiteral("url"));
+    if (!url.isEmpty()) {
+        return url;
+    }
+
+    // Fallback: spawn git
+    QProcess git;
+    git.setWorkingDirectory(path);
+    git.start(QStringLiteral("git"), {QStringLiteral("remote"), QStringLiteral("get-url"), QStringLiteral("origin")});
+    if (git.waitForFinished(2000) && git.exitCode() == 0) {
+        return QString::fromUtf8(git.readAllStandardOutput()).trimmed();
+    }
+    return QString();
+}
+
+QString ProjectScanner::gitBranch(const QString &path)
+{
+    QString headPath = path + QStringLiteral("/.git/HEAD");
+    QFileInfo fi(path + QStringLiteral("/.git"));
+    if (fi.isFile()) {
+        QFile file(path + QStringLiteral("/.git"));
+        if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const QString line = QString::fromUtf8(file.readLine()).trimmed();
+            if (line.startsWith(QStringLiteral("gitdir:"))) {
+                QString target = line.mid(7).trimmed();
+                if (QFileInfo(target).isRelative()) {
+                    target = QDir(fi.path()).filePath(target);
+                }
+                headPath = target + QStringLiteral("/HEAD");
+            }
+        }
+    }
+
+    QFile headFile(headPath);
+    if (headFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        const QString line = QString::fromUtf8(headFile.readLine()).trimmed();
+        if (line.startsWith(QStringLiteral("ref: refs/heads/"))) {
+            return line.mid(16);
+        }
+    }
+
+    // Fallback via git rev-parse
+    QProcess git;
+    git.setWorkingDirectory(path);
+    git.start(QStringLiteral("git"), {QStringLiteral("rev-parse"), QStringLiteral("--abbrev-ref"), QStringLiteral("HEAD")});
+    if (git.waitForFinished(2000) && git.exitCode() == 0) {
+        return QString::fromUtf8(git.readAllStandardOutput()).trimmed();
+    }
+    return QStringLiteral("HEAD");
+}
+
+QString ProjectScanner::gitCommitHash(const QString &path)
+{
+    QProcess git;
+    git.setWorkingDirectory(path);
+    git.start(QStringLiteral("git"), {QStringLiteral("rev-parse"), QStringLiteral("--short"), QStringLiteral("HEAD")});
+    if (git.waitForFinished(2000) && git.exitCode() == 0) {
+        return QString::fromUtf8(git.readAllStandardOutput()).trimmed();
+    }
+    return QString();
+}
+
+GitStatusInfo ProjectScanner::parseGitStatusPorcelain(const QString &output)
+{
+    GitStatusInfo status;
+    const QStringList lines = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString &rawLine : lines) {
+        if (rawLine.startsWith(QStringLiteral("## "))) {
+            QString header = rawLine.mid(3).trimmed();
+            const int bracketIdx = header.indexOf(QLatin1Char('['));
+            if (bracketIdx != -1) {
+                const QString tracking = header.mid(bracketIdx + 1);
+                header = header.left(bracketIdx).trimmed();
+                const QRegularExpression aheadRe(QStringLiteral(R"(ahead (\d+))"));
+                const QRegularExpression behindRe(QStringLiteral(R"(behind (\d+))"));
+                const QRegularExpressionMatch aheadMatch = aheadRe.match(tracking);
+                if (aheadMatch.hasMatch()) {
+                    status.ahead = aheadMatch.captured(1).toInt();
+                }
+                const QRegularExpressionMatch behindMatch = behindRe.match(tracking);
+                if (behindMatch.hasMatch()) {
+                    status.behind = behindMatch.captured(1).toInt();
+                }
+            }
+            if (header.startsWith(QStringLiteral("No commits yet on "))) {
+                status.branch = header.mid(18).trimmed();
+            } else if (header.startsWith(QStringLiteral("HEAD (no branch)"))) {
+                status.branch = QStringLiteral("HEAD");
+            } else {
+                const int dotsIdx = header.indexOf(QStringLiteral("..."));
+                status.branch = (dotsIdx != -1) ? header.left(dotsIdx).trimmed() : header;
+            }
+            continue;
+        }
+
+        if (rawLine.size() < 2) {
+            continue;
+        }
+        const QChar x = rawLine.at(0);
+        const QChar y = rawLine.at(1);
+        if (x == QLatin1Char('?') && y == QLatin1Char('?')) {
+            ++status.untrackedCount;
+        } else {
+            if (x != QLatin1Char(' ') && x != QLatin1Char('!')) {
+                ++status.stagedCount;
+            }
+            if (y != QLatin1Char(' ') && y != QLatin1Char('!')) {
+                ++status.modifiedCount;
+            }
+        }
+    }
+    return status;
+}
+
+GitStatusInfo ProjectScanner::readGitStatus(const QString &path)
+{
+    QProcess git;
+    git.setWorkingDirectory(path);
+    git.start(QStringLiteral("git"), {QStringLiteral("status"), QStringLiteral("--porcelain=v1"), QStringLiteral("-b")});
+    if (git.waitForFinished(2000) && git.exitCode() == 0) {
+        return parseGitStatusPorcelain(QString::fromUtf8(git.readAllStandardOutput()));
+    }
+    return GitStatusInfo{};
+}
+
 QDateTime ProjectScanner::lastModifiedRecursive(const QString &path)
 {
     qint64 size = 0;
@@ -79,16 +263,30 @@ void ProjectScanner::scanTree(const QString &path, qint64 &size, QDateTime &last
     walkDirectory(path, size, lastModified);
 }
 
-ProjectInfo ProjectScanner::makeProjectInfo(const QString &path, const QString &group)
+ProjectInfo ProjectScanner::makeProjectInfo(const QString &path, const QString &group, const QString &relativePath)
 {
     ProjectInfo info;
     info.name = QFileInfo(path).fileName();
     info.path = path;
+    info.relativePath = relativePath.isEmpty() ? info.name : relativePath;
     info.group = group;
     info.isGitRepo = isGitRepository(path);
 
-    // A single filesystem walk computes both the size and last-modified
-    // time, avoiding walking large project trees twice.
+    if (info.isGitRepo) {
+        info.gitRemoteUrl = gitRemoteUrl(path);
+        info.gitBranch = gitBranch(path);
+        info.gitCommit = gitCommitHash(path);
+        const GitStatusInfo status = readGitStatus(path);
+        if (!status.branch.isEmpty()) {
+            info.gitBranch = status.branch;
+        }
+        info.gitAhead = status.ahead;
+        info.gitBehind = status.behind;
+        info.gitStagedCount = status.stagedCount;
+        info.gitModifiedCount = status.modifiedCount;
+        info.gitUntrackedCount = status.untrackedCount;
+    }
+
     qint64 size = 0;
     QDateTime lastModified;
     scanTree(path, size, lastModified);
@@ -101,6 +299,37 @@ ProjectInfo ProjectScanner::makeProjectInfo(const QString &path, const QString &
     return info;
 }
 
+void ProjectScanner::scanDirectoryRecursive(const QDir &currentDir, const QString &workspaceRoot, ProjectList &projects)
+{
+    const QString currentPath = currentDir.absolutePath();
+    const QString relFromRoot = QDir(workspaceRoot).relativeFilePath(currentPath);
+
+    const QFileInfoList entries = currentDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QFileInfo &entry : entries) {
+        const QString name = entry.fileName();
+        if (name.startsWith(QLatin1Char('.')) || ignoredDirectoryNames().contains(name)) {
+            continue;
+        }
+
+        const QString entryPath = entry.absoluteFilePath();
+        const QString childRel = QDir(workspaceRoot).relativeFilePath(entryPath);
+
+        if (isGitRepository(entryPath)) {
+            // Found a git repository!
+            // The containing folder is the relative directory of its parent
+            QString groupName = (relFromRoot == QStringLiteral(".") || relFromRoot.isEmpty())
+                                    ? QString()
+                                    : relFromRoot;
+            projects.append(makeProjectInfo(entryPath, groupName, childRel));
+            // A git repo is a self-contained unit; do not recurse into its working tree
+            continue;
+        }
+
+        // Not a git repository itself: recurse deeper to locate nested repositories
+        scanDirectoryRecursive(QDir(entryPath), workspaceRoot, projects);
+    }
+}
+
 ProjectList ProjectScanner::scan(const QString &workspaceRoot)
 {
     ProjectList projects;
@@ -110,26 +339,15 @@ ProjectList ProjectScanner::scan(const QString &workspaceRoot)
         return projects;
     }
 
-    const QFileInfoList topEntries = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-    for (const QFileInfo &entry : topEntries) {
-        const QString entryPath = entry.absoluteFilePath();
-        if (isGitRepository(entryPath)) {
-            // A git repository directly under the workspace root: ungrouped project.
-            projects.append(makeProjectInfo(entryPath, QString()));
-            continue;
-        }
-
-        // Not a repository itself: treat it as a grouping folder and look one
-        // level deeper for the actual projects.
-        QDir groupDir(entryPath);
-        const QFileInfoList children = groupDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-        if (children.isEmpty()) {
-            continue;
-        }
-        for (const QFileInfo &child : children) {
-            projects.append(makeProjectInfo(child.absoluteFilePath(), entry.fileName()));
-        }
+    // Check if the workspace root itself is a git repository
+    if (isGitRepository(workspaceRoot)) {
+        projects.append(makeProjectInfo(workspaceRoot, QStringLiteral("(root)"), QFileInfo(workspaceRoot).fileName()));
+        return projects;
     }
 
+    scanDirectoryRecursive(root, workspaceRoot, projects);
+
+    // If projects were found directly under workspace root, normalize their group
+    // so grouping and navigation behave consistently
     return projects;
 }

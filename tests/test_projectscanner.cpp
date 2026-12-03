@@ -13,6 +13,7 @@ private slots:
     void detectsUngroupedGitRepo();
     void detectsGroupedProjects();
     void computesDirectorySize();
+    void parsesGitStatusPorcelain();
 
 private:
     static void writeFile(const QString &path, const QByteArray &content);
@@ -49,9 +50,11 @@ void TestProjectScanner::detectsGroupedProjects()
 
     QDir root(workspace.path());
     QVERIFY(root.mkpath("work/serviceA/.git"));
-    QVERIFY(root.mkpath("work/serviceB"));
+    QVERIFY(root.mkpath("work/sub/serviceB/.git"));
+    QVERIFY(root.mkpath("work/plainFolder"));
     writeFile(workspace.path() + "/work/serviceA/main.cpp", "int main(){}");
-    writeFile(workspace.path() + "/work/serviceB/main.cpp", "int main(){}");
+    writeFile(workspace.path() + "/work/sub/serviceB/main.cpp", "int main(){}");
+    writeFile(workspace.path() + "/work/plainFolder/notes.txt", "plain");
 
     const ProjectList projects = ProjectScanner::scan(workspace.path());
     QCOMPARE(projects.size(), 2);
@@ -65,8 +68,8 @@ void TestProjectScanner::detectsGroupedProjects()
             QVERIFY(info.isGitRepo);
         } else if (info.name == QStringLiteral("serviceB")) {
             foundB = true;
-            QCOMPARE(info.group, QStringLiteral("work"));
-            QVERIFY(!info.isGitRepo);
+            QCOMPARE(info.group, QStringLiteral("work/sub"));
+            QVERIFY(info.isGitRepo);
         }
     }
     QVERIFY(foundA);
@@ -86,6 +89,33 @@ void TestProjectScanner::computesDirectorySize()
     const ProjectList projects = ProjectScanner::scan(workspace.path());
     QCOMPARE(projects.size(), 1);
     QVERIFY(projects.first().sizeBytes >= content.size());
+}
+
+void TestProjectScanner::parsesGitStatusPorcelain()
+{
+    const QString cleanOutput = QStringLiteral("## main...origin/main\n");
+    const GitStatusInfo clean = ProjectScanner::parseGitStatusPorcelain(cleanOutput);
+    QCOMPARE(clean.branch, QStringLiteral("main"));
+    QCOMPARE(clean.ahead, 0);
+    QCOMPARE(clean.behind, 0);
+    QCOMPARE(clean.stagedCount, 0);
+    QCOMPARE(clean.modifiedCount, 0);
+    QCOMPARE(clean.untrackedCount, 0);
+
+    const QString dirtyOutput = QStringLiteral(
+        "## feat/ui...origin/feat/ui [ahead 2, behind 1]\n"
+        "M  src/MainWindow.cpp\n"
+        " M src/ProjectInfo.h\n"
+        "MM src/ProjectScanner.cpp\n"
+        "?? src/ConfigBackupManager.h\n"
+        "?? src/ConfigBackupManager.cpp\n");
+    const GitStatusInfo dirty = ProjectScanner::parseGitStatusPorcelain(dirtyOutput);
+    QCOMPARE(dirty.branch, QStringLiteral("feat/ui"));
+    QCOMPARE(dirty.ahead, 2);
+    QCOMPARE(dirty.behind, 1);
+    QCOMPARE(dirty.stagedCount, 2);
+    QCOMPARE(dirty.modifiedCount, 2);
+    QCOMPARE(dirty.untrackedCount, 2);
 }
 
 QTEST_APPLESS_MAIN(TestProjectScanner)

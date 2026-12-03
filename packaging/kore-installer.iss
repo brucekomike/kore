@@ -17,6 +17,7 @@ DefaultDirName={autopf}\kore
 DefaultGroupName=kore
 OutputDir={#OutputDir}
 OutputBaseFilename=kore-windows
+SetupIconFile=..\assets\icons\icon.ico
 Compression=lzma
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible

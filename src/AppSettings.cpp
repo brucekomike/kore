@@ -61,7 +61,7 @@ QStringList AppSettings::detectedIdeCommands()
             detected.append(candidate + QStringLiteral(" %1"));
         }
     }
-#if defined(Q_OS_MAC)
+#if defined(Q_OS_MACOS)
     const QList<QPair<QString, QString>> applications = {
         {QStringLiteral("Zed"), QStringLiteral("zed")},
         {QStringLiteral("Visual Studio Code"), QStringLiteral("code")},
@@ -104,7 +104,7 @@ QStringList AppSettings::detectedTerminalCommands()
         detected.append(QStringLiteral("wt -d %1"));
     }
     detected.append(QStringLiteral("cmd /K cd /d %1"));
-#elif defined(Q_OS_MAC)
+#elif defined(Q_OS_MACOS)
     if (QFileInfo::exists(QStringLiteral("/Applications/iTerm.app"))) {
         detected.append(QStringLiteral("open -a iTerm %1"));
     }
@@ -160,7 +160,7 @@ QStringList AppSettings::detectedAgentIdeCommands()
     if (!QStandardPaths::findExecutable(QStringLiteral("opencode")).isEmpty()) {
         detected.append(QStringLiteral("opencode %1"));
     }
-#if defined(Q_OS_MAC)
+#if defined(Q_OS_MACOS)
     if (QFileInfo::exists(QStringLiteral("/Applications/OpenCode.app"))) {
         detected.append(QStringLiteral("open -a OpenCode %1"));
     }
@@ -172,7 +172,7 @@ QString AppSettings::defaultTerminalCommand()
 {
 #if defined(Q_OS_WIN)
     return QStringLiteral("cmd /K cd /d %1");
-#elif defined(Q_OS_MAC)
+#elif defined(Q_OS_MACOS)
     return QStringLiteral("open -a Terminal %1");
 #else
     return QStringLiteral("x-terminal-emulator --working-directory=%1");
@@ -245,4 +245,46 @@ void AppSettings::removeRecentProject(const QString &path)
 void AppSettings::clearRecentProjects()
 {
     m_settings.remove(QLatin1String(kRecentKey));
+}
+
+NavigationKeybindings AppSettings::navigationKeybindings() const
+{
+    NavigationKeybindings defaults;
+    auto loadKey = [this](const QString &key, const QKeySequence &fallback) -> QKeySequence {
+        const QString raw = m_settings.value(QStringLiteral("nav/%1").arg(key)).toString();
+        if (raw.isEmpty()) {
+            return fallback;
+        }
+        const QKeySequence seq = QKeySequence::fromString(raw, QKeySequence::PortableText);
+        return seq.isEmpty() ? fallback : seq;
+    };
+
+    NavigationKeybindings kb;
+    kb.paneGroups = loadKey(QStringLiteral("paneGroups"), defaults.paneGroups);
+    kb.paneProjects = loadKey(QStringLiteral("paneProjects"), defaults.paneProjects);
+    kb.moveUp = loadKey(QStringLiteral("moveUp"), defaults.moveUp);
+    kb.moveDown = loadKey(QStringLiteral("moveDown"), defaults.moveDown);
+    kb.prevAction = loadKey(QStringLiteral("prevAction"), defaults.prevAction);
+    kb.nextAction = loadKey(QStringLiteral("nextAction"), defaults.nextAction);
+    kb.confirm = loadKey(QStringLiteral("confirm"), defaults.confirm);
+    kb.prevGroup = loadKey(QStringLiteral("prevGroup"), defaults.prevGroup);
+    kb.nextGroup = loadKey(QStringLiteral("nextGroup"), defaults.nextGroup);
+    return kb;
+}
+
+void AppSettings::setNavigationKeybindings(const NavigationKeybindings &bindings)
+{
+    auto saveKey = [this](const QString &key, const QKeySequence &seq) {
+        m_settings.setValue(QStringLiteral("nav/%1").arg(key), seq.toString(QKeySequence::PortableText));
+    };
+
+    saveKey(QStringLiteral("paneGroups"), bindings.paneGroups);
+    saveKey(QStringLiteral("paneProjects"), bindings.paneProjects);
+    saveKey(QStringLiteral("moveUp"), bindings.moveUp);
+    saveKey(QStringLiteral("moveDown"), bindings.moveDown);
+    saveKey(QStringLiteral("prevAction"), bindings.prevAction);
+    saveKey(QStringLiteral("nextAction"), bindings.nextAction);
+    saveKey(QStringLiteral("confirm"), bindings.confirm);
+    saveKey(QStringLiteral("prevGroup"), bindings.prevGroup);
+    saveKey(QStringLiteral("nextGroup"), bindings.nextGroup);
 }
