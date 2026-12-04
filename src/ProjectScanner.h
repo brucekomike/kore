@@ -25,9 +25,16 @@ struct GitStatusInfo
 class ProjectScanner
 {
 public:
-    // Recursively scans `workspaceRoot` and returns the list of discovered
-    // git repositories and plain projects.
-    static ProjectList scan(const QString &workspaceRoot);
+    // Recursively scans `workspaceRoot` up to `maxDepth` (default 3) and returns
+    // the full list of discovered git repositories with status and size details.
+    static ProjectList scan(const QString &workspaceRoot, int maxDepth = 3);
+
+    // Fast filesystem-only discovery up to `maxDepth` (no git subprocesses or
+    // recursive size walks). Ideal for showing groups and project rows immediately.
+    static ProjectList discoverProjects(const QString &workspaceRoot, int maxDepth = 3);
+
+    // Populates size, commit timestamp, and git status for a discovered project.
+    static void populateProjectDetails(ProjectInfo &info);
 
     // Returns true if `path` looks like a git repository (contains `.git`).
     static bool isGitRepository(const QString &path);
@@ -60,6 +67,6 @@ public:
 
 private:
     static void scanTree(const QString &path, qint64 &size, QDateTime &lastModified);
-    static ProjectInfo makeProjectInfo(const QString &path, const QString &group, const QString &relativePath);
-    static void scanDirectoryRecursive(const QDir &currentDir, const QString &workspaceRoot, ProjectList &projects);
+    static ProjectInfo makeBasicProjectInfo(const QString &path, const QString &group, const QString &relativePath);
+    static void scanDirectoryRecursive(const QDir &currentDir, const QString &workspaceRoot, int depth, int maxDepth, ProjectList &projects);
 };

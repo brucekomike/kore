@@ -53,6 +53,8 @@ add_executable(kore
     src/RepoBackupDialog.cpp
     src/BackupCenterDialog.h
     src/BackupCenterDialog.cpp
+    src/ConfigViewerDialog.h
+    src/ConfigViewerDialog.cpp
     src/resources.qrc
 )
 

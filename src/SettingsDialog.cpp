@@ -13,6 +13,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QVBoxLayout>
 
 SettingsDialog::SettingsDialog(AppSettings *settings, QWidget *parent)
@@ -32,6 +33,12 @@ SettingsDialog::SettingsDialog(AppSettings *settings, QWidget *parent)
     workspaceRow->addWidget(m_workspaceEdit);
     workspaceRow->addWidget(browseButton);
     form->addRow(tr("Workspace folder:"), workspaceRow);
+
+    m_scanDepthSpin = new QSpinBox(this);
+    m_scanDepthSpin->setRange(1, 10);
+    m_scanDepthSpin->setValue(m_settings->scanDepth());
+    m_scanDepthSpin->setToolTip(tr("Maximum directory depth to search for Git repositories (default: 3)"));
+    form->addRow(tr("Max scan depth:"), m_scanDepthSpin);
 
     m_ideEdit = new QLineEdit(m_settings->ideCommand(), this);
     m_ideEdit->setPlaceholderText(tr("e.g. code %1"));
@@ -192,6 +199,7 @@ void SettingsDialog::resetNavigationDefaults()
 void SettingsDialog::save()
 {
     m_settings->setWorkspaceOverride(m_workspaceEdit->text());
+    m_settings->setScanDepth(m_scanDepthSpin->value());
     m_settings->setIdeCommand(m_ideEdit->text());
     m_settings->setTerminalCommand(m_terminalEdit->text());
     m_settings->setOpenCodeCommand(m_openCodeEdit->text());

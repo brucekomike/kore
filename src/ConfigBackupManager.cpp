@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QSysInfo>
 #include <QTemporaryDir>
@@ -92,6 +93,103 @@ SshInspectionInfo ConfigBackupManager::inspectSsh(const QString &sshDir)
     info.files.sort(Qt::CaseInsensitive);
     info.keyPairs.sort(Qt::CaseInsensitive);
     return info;
+}
+
+QList<SshHostEntry> ConfigBackupManager::parseSshHosts(const QString &sshDir)
+{
+    const QString base = sshDir.isEmpty() ? defaultSshDir() : sshDir;
+    QList<SshHostEntry> hosts;
+
+    auto parseFile = [&hosts](const QString &filePath, const QString &groupName) {
+        QFile file(filePath);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            return;
+        }
+
+        QList<SshHostEntry> currentGroupHosts;
+        auto flushCurrent = [&hosts, &currentGroupHosts]() {
+            for (const SshHostEntry &entry : currentGroupHosts) {
+                hosts.append(entry);
+            }
+            currentGroupHosts.clear();
+        };
+
+        while (!file.atEnd()) {
+            QString line = QString::fromUtf8(file.readLine()).trimmed();
+            if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) {
+                continue;
+            }
+            // Strip inline comments
+            const int hashIdx = line.indexOf(QLatin1Char('#'));
+            if (hashIdx > 0) {
+                line = line.left(hashIdx).trimmed();
+            }
+
+            // Split on first whitespace or '='
+            int splitIdx = -1;
+            for (int i = 0; i < line.size(); ++i) {
+                const QChar ch = line.at(i);
+                if (ch.isSpace() || ch == QLatin1Char('=')) {
+                    splitIdx = i;
+                    break;
+                }
+            }
+            if (splitIdx <= 0) {
+                continue;
+            }
+
+            const QString key = line.left(splitIdx).trimmed().toLower();
+            QString val = line.mid(splitIdx + 1).trimmed();
+            if (val.startsWith(QLatin1Char('='))) {
+                val = val.mid(1).trimmed();
+            }
+
+            if (key == QLatin1String("host")) {
+                flushCurrent();
+                const QStringList aliases = val.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+                for (const QString &alias : aliases) {
+                    if (alias.contains(QLatin1Char('*')) || alias.contains(QLatin1Char('?'))
+                        || alias.startsWith(QLatin1Char('!'))) {
+                        continue;
+                    }
+                    SshHostEntry entry;
+                    entry.alias = alias;
+                    entry.group = groupName;
+                    entry.sourceFile = filePath;
+                    currentGroupHosts.append(entry);
+                }
+            } else if (!currentGroupHosts.isEmpty()) {
+                for (SshHostEntry &entry : currentGroupHosts) {
+                    if (key == QLatin1String("hostname")) {
+                        entry.hostName = val;
+                    } else if (key == QLatin1String("user")) {
+                        entry.user = val;
+                    } else if (key == QLatin1String("port")) {
+                        entry.port = val;
+                    } else if (key == QLatin1String("identityfile")) {
+                        entry.identityFile = val;
+                    }
+                }
+            }
+        }
+        flushCurrent();
+    };
+
+    const QDir dir(base);
+    const QString mainConfig = dir.filePath(QStringLiteral("config"));
+    if (QFileInfo::exists(mainConfig)) {
+        parseFile(mainConfig, QStringLiteral("config"));
+    }
+
+    const QDir configD(dir.filePath(QStringLiteral("config.d")));
+    if (configD.exists()) {
+        const QFileInfoList files = configD.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+        for (const QFileInfo &fi : files) {
+            parseFile(fi.absoluteFilePath(), fi.fileName());
+        }
+    }
+
+    return hosts;
 }
 
 QList<DotfileItemInfo> ConfigBackupManager::inspectDotfiles(const QString &homeDir)

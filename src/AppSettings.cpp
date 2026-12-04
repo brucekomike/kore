@@ -6,6 +6,8 @@
 
 namespace {
 const char *kWorkspaceKey = "workspace/override";
+const char *kScanDepthKey = "workspace/scanDepth";
+const int kDefaultScanDepth = 3;
 const char *kIdeCommandKey = "commands/ide";
 const char *kTerminalCommandKey = "commands/terminal";
 const char *kOpenCodeCommandKey = "commands/opencode";
@@ -26,6 +28,17 @@ QString AppSettings::workspaceOverride() const
 void AppSettings::setWorkspaceOverride(const QString &path)
 {
     m_settings.setValue(QLatin1String(kWorkspaceKey), path);
+}
+
+int AppSettings::scanDepth() const
+{
+    const int val = m_settings.value(QLatin1String(kScanDepthKey), kDefaultScanDepth).toInt();
+    return qBound(1, val, 10);
+}
+
+void AppSettings::setScanDepth(int depth)
+{
+    m_settings.setValue(QLatin1String(kScanDepthKey), qBound(1, depth, 10));
 }
 
 QString AppSettings::ideCommand() const

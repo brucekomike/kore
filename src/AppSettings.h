@@ -32,6 +32,10 @@ public:
     QString workspaceOverride() const;
     void setWorkspaceOverride(const QString &path);
 
+    // Maximum directory depth when scanning the workspace (default: 3).
+    int scanDepth() const;
+    void setScanDepth(int depth);
+
     // Command used to open a project in an IDE. `%1` is replaced with the
     // project path.
     QString ideCommand() const;

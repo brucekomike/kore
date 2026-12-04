@@ -28,6 +28,18 @@ struct DotfileItemInfo
     QDateTime lastModified;
 };
 
+// Parsed SSH host entry from ~/.ssh/config or ~/.ssh/config.d/*.
+struct SshHostEntry
+{
+    QString alias;
+    QString group;
+    QString hostName;
+    QString user;
+    QString port;
+    QString identityFile;
+    QString sourceFile;
+};
+
 // Metadata for a saved SSH or dotfiles backup archive.
 struct ConfigBackupEntry
 {
@@ -53,6 +65,7 @@ public:
     static QString defaultDotfilesBackupsDir();
 
     static SshInspectionInfo inspectSsh(const QString &sshDir = QString());
+    static QList<SshHostEntry> parseSshHosts(const QString &sshDir = QString());
     static QList<DotfileItemInfo> inspectDotfiles(const QString &homeDir = QString());
 
     static bool createSshBackup(const QString &sourceSshDir,

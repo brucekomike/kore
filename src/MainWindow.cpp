@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 #include "BackupCenterDialog.h"
+#include "ConfigViewerDialog.h"
 #include "ProjectScanner.h"
 #include "SettingsDialog.h"
 #include "WorkspaceResolver.h"
@@ -11,6 +12,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
+#include <QFileIconProvider>
 #include <QFont>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -26,6 +28,7 @@
 #include <QProcess>
 #include <QShortcut>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QThread>
 #include <QToolBar>
@@ -44,6 +47,7 @@ constexpr int kNumericSortRole = Qt::UserRole + 3;
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
+    , m_iconProvider(new QFileIconProvider())
 {
     qRegisterMetaType<ProjectList>("ProjectList");
     m_navKeys = m_settings.navigationKeybindings();
@@ -54,6 +58,7 @@ MainWindow::MainWindow(QWidget *parent)
 MainWindow::~MainWindow()
 {
     ++m_scanGeneration;
+    delete m_iconProvider;
 }
 
 void MainWindow::changeEvent(QEvent *event)
@@ -100,8 +105,7 @@ void MainWindow::buildUi()
 
     auto *backupButton = new QToolButton(this);
     backupButton->setText(tr("Backup Utils"));
-    backupButton->setIcon(QIcon(QStringLiteral(":/icons/repo-backup.svg")));
-    backupButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    backupButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
     backupButton->setPopupMode(QToolButton::MenuButtonPopup);
     backupButton->setMenu(backupMenu);
     backupButton->setToolTip(tr("Backup & restore Repos, SSH, Shell/Git configs, and RustDesk"));
@@ -109,6 +113,20 @@ void MainWindow::buildUi()
         openBackupCenter(BackupCenterDialog::TabRepos);
     });
     toolBar->addWidget(backupButton);
+
+    QAction *viewerAction = toolBar->addAction(tr("View Configs"));
+    viewerAction->setToolTip(tr("Inspect .zshrc, .bashrc, .gitconfig, ~/.ssh/config, or any file"));
+    connect(viewerAction, &QAction::triggered, this, &MainWindow::openConfigViewer);
+
+    m_fileModeAction = toolBar->addAction(tr("File Mode (F)"));
+    m_fileModeAction->setCheckable(true);
+    m_fileModeAction->setToolTip(tr("Toggle Finder/Dolphin-style file browser with Git status (F)"));
+    connect(m_fileModeAction, &QAction::toggled, this, &MainWindow::toggleFileMode);
+
+    m_remoteModeAction = toolBar->addAction(tr("Remote (R)"));
+    m_remoteModeAction->setCheckable(true);
+    m_remoteModeAction->setToolTip(tr("Browse SSH hosts grouped by ~/.ssh/config.d/* (R)"));
+    connect(m_remoteModeAction, &QAction::toggled, this, &MainWindow::toggleRemoteMode);
 
     QAction *settingsAction = toolBar->addAction(tr("Settings"));
 #if defined(Q_OS_MACOS)
@@ -214,11 +232,78 @@ void MainWindow::buildUi()
         }
     });
 
-    centerLayout->addWidget(m_projectTree, 1);
+    m_centerStack = new QStackedWidget(centerPanel);
+    m_centerStack->addWidget(m_projectTree);
+
+    m_fileTree = new QTreeWidget(centerPanel);
+    m_fileTree->setColumnCount(4);
+    m_fileTree->setHeaderLabels({tr("Name"), tr("Git Status"), tr("Modified"), tr("Size")});
+    m_fileTree->setRootIsDecorated(true);
+    m_fileTree->setItemsExpandable(true);
+    m_fileTree->setUniformRowHeights(true);
+    m_fileTree->setAlternatingRowColors(true);
+    m_fileTree->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_fileTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_fileTree->setStyleSheet(QStringLiteral(
+        "QTreeWidget::item { padding: 3px 2px; min-height: 26px; }"));
+    QHeaderView *fileHeader = m_fileTree->header();
+    fileHeader->setStretchLastSection(false);
+    fileHeader->setSectionResizeMode(0, QHeaderView::Stretch);
+    fileHeader->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    fileHeader->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    fileHeader->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+
+    connect(m_fileTree, &QTreeWidget::itemExpanded, this, &MainWindow::onFileItemExpanded);
+    connect(m_fileTree, &QTreeWidget::customContextMenuRequested, this, &MainWindow::showFileContextMenu);
+    connect(m_fileTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item, int) {
+        if (!item) {
+            return;
+        }
+        const QString path = item->data(0, kPathDataRole).toString();
+        if (QFileInfo(path).isDir()) {
+            item->setExpanded(!item->isExpanded());
+        } else {
+            ConfigViewerDialog dlg(path, this);
+            dlg.exec();
+        }
+    });
+
+    m_centerStack->addWidget(m_fileTree);
+
+    m_remoteTree = new QTreeWidget(centerPanel);
+    m_remoteTree->setColumnCount(5);
+    m_remoteTree->setHeaderLabels({tr("Host"), tr("Group"), tr("Address"), tr("Identity / Source"), tr("Connect")});
+    m_remoteTree->setRootIsDecorated(false);
+    m_remoteTree->setItemsExpandable(false);
+    m_remoteTree->setUniformRowHeights(true);
+    m_remoteTree->setAlternatingRowColors(true);
+    m_remoteTree->setSortingEnabled(true);
+    m_remoteTree->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_remoteTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_remoteTree->setStyleSheet(QStringLiteral(
+        "QTreeWidget::item { padding: 4px 2px; min-height: 30px; }"));
+    QHeaderView *remoteHeader = m_remoteTree->header();
+    remoteHeader->setStretchLastSection(false);
+    remoteHeader->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    remoteHeader->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    remoteHeader->setSectionResizeMode(2, QHeaderView::Stretch);
+    remoteHeader->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    remoteHeader->setSectionResizeMode(4, QHeaderView::Fixed);
+    remoteHeader->resizeSection(4, 110);
+
+    connect(m_remoteTree, &QTreeWidget::customContextMenuRequested, this, &MainWindow::showRemoteContextMenu);
+    connect(m_remoteTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item, int) {
+        if (item) {
+            openSshHost(item->data(0, kPathDataRole).toString());
+        }
+    });
+    m_centerStack->addWidget(m_remoteTree);
+
+    centerLayout->addWidget(m_centerStack, 1);
 
     m_navHintLabel = new QLabel(centerPanel);
     m_navHintLabel->setStyleSheet(QStringLiteral(
-        "QLabel { color: palette(mid); font-size: 11px; padding: 2px 4px; }"));
+        "QLabel { font-size: 11px; padding: 2px 4px; }"));
     centerLayout->addWidget(m_navHintLabel, 0);
 
     splitter->addWidget(sidebar);
@@ -234,6 +319,8 @@ void MainWindow::buildUi()
 
     m_groupIndex->installEventFilter(this);
     m_projectTree->installEventFilter(this);
+    m_fileTree->installEventFilter(this);
+    m_remoteTree->installEventFilter(this);
     m_recentList->installEventFilter(this);
     m_searchEdit->installEventFilter(this);
     m_statusFilterCombo->installEventFilter(this);
@@ -246,17 +333,53 @@ void MainWindow::refresh()
 {
     const int gen = ++m_scanGeneration;
     const QString root = WorkspaceResolver::resolve(m_settings.workspaceOverride());
+    const int depth = m_settings.scanDepth();
     m_workspaceRoot = root;
-    m_statusLabel->setText(tr("Scanning %1...").arg(root));
+    m_statusLabel->setText(tr("Discovering repos (depth %1) in %2...").arg(depth).arg(root));
 
-    QThread *worker = QThread::create([this, gen, root]() {
-        const ProjectList scanned = ProjectScanner::scan(root);
-        QMetaObject::invokeMethod(this, [this, gen, root, scanned]() {
-            onScanFinished(gen, root, scanned);
+    QThread *worker = QThread::create([this, gen, root, depth]() {
+        // Phase 1: fast filesystem discovery so groups & projects show up immediately
+        ProjectList discovered = ProjectScanner::discoverProjects(root, depth);
+        QMetaObject::invokeMethod(this, [this, gen, root, discovered]() {
+            onDiscoveryFinished(gen, root, discovered);
+        }, Qt::QueuedConnection);
+
+        // Phase 2: populate git status, commit timestamps, and sizes
+        for (ProjectInfo &info : discovered) {
+            if (gen != m_scanGeneration) {
+                return;
+            }
+            ProjectScanner::populateProjectDetails(info);
+        }
+        QMetaObject::invokeMethod(this, [this, gen, root, discovered]() {
+            onScanFinished(gen, root, discovered);
         }, Qt::QueuedConnection);
     });
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
     worker->start();
+}
+
+void MainWindow::onDiscoveryFinished(int generation, const QString &workspaceRoot, const ProjectList &projects)
+{
+    if (generation != m_scanGeneration) {
+        return;
+    }
+
+    m_workspaceRoot = workspaceRoot;
+    m_projects = projects;
+    m_projectsByPath.clear();
+    for (const ProjectInfo &info : m_projects) {
+        ProjectInfo copy = info;
+        copy.lastOpenTime = m_settings.lastOpenTime(info.path);
+        m_projectsByPath.insert(info.path, copy);
+    }
+
+    populateGroups();
+    populateProjectList();
+    populateRecentList();
+    m_statusLabel->setText(tr("Workspace: %1  |  %2 projects  |  checking git status...")
+                               .arg(m_workspaceRoot)
+                               .arg(m_projects.size()));
 }
 
 void MainWindow::onScanFinished(int generation, const QString &workspaceRoot, const ProjectList &projects)
@@ -276,6 +399,9 @@ void MainWindow::onScanFinished(int generation, const QString &workspaceRoot, co
 
     populateGroups();
     populateProjectList();
+    if (m_fileMode) {
+        populateFileTree();
+    }
     populateRecentList();
     updateStatusBarSummary();
 }
@@ -340,13 +466,27 @@ void MainWindow::onGroupSelected(QListWidgetItem *item)
     if (!item) {
         return;
     }
+    if (m_remoteMode) {
+        m_activeRemoteGroup = item->data(kGroupDataRole).toString();
+        populateRemoteList();
+        return;
+    }
     m_activeGroupFilter = item->data(kGroupDataRole).toString();
     populateProjectList();
+    if (m_fileMode) {
+        populateFileTree();
+    }
 }
 
 void MainWindow::filterProjects()
 {
-    populateProjectList();
+    if (m_remoteMode) {
+        populateRemoteList();
+    } else if (m_fileMode) {
+        populateFileTree();
+    } else {
+        populateProjectList();
+    }
 }
 
 void MainWindow::populateProjectList()
@@ -358,11 +498,6 @@ void MainWindow::populateProjectList()
 
     const QString query = m_searchEdit ? m_searchEdit->text().trimmed().toLower() : QString();
     const QString statusMode = m_statusFilterCombo ? m_statusFilterCombo->currentData().toString() : QStringLiteral("all");
-    const bool darkMode = palette().color(QPalette::Window).lightness() < 128;
-
-    const QColor cleanColor = darkMode ? QColor(74, 222, 128) : QColor(22, 163, 74);
-    const QColor dirtyColor = darkMode ? QColor(251, 191, 36) : QColor(217, 119, 6);
-    const QColor mutedColor = darkMode ? QColor(156, 163, 175) : QColor(107, 114, 128);
 
     for (const ProjectInfo &info : m_projectsByPath) {
         if (m_activeGroupFilter == QLatin1String("__root__")) {
@@ -404,13 +539,6 @@ void MainWindow::populateProjectList()
 
         item->setText(1, formatGitStatusText(info));
         item->setToolTip(1, formatGitStatusTooltip(info));
-        if (!info.isGitRepo) {
-            item->setForeground(1, mutedColor);
-        } else if (info.isGitDirty() || info.gitAhead > 0 || info.gitBehind > 0) {
-            item->setForeground(1, dirtyColor);
-        } else {
-            item->setForeground(1, cleanColor);
-        }
 
         item->setText(2, formatTimestamp(info.lastUpdateTime));
         item->setData(2, kNumericSortRole, info.lastUpdateTime.isValid() ? info.lastUpdateTime.toSecsSinceEpoch() : 0);
@@ -666,6 +794,12 @@ void MainWindow::openBackupCenter(int initialTab)
     dialog.exec();
 }
 
+void MainWindow::openConfigViewer()
+{
+    ConfigViewerDialog dialog(QString(), this);
+    dialog.exec();
+}
+
 QString MainWindow::formatSize(qint64 bytes)
 {
     constexpr qint64 kKiB = 1024;
@@ -823,6 +957,143 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
         return true;
     }
 
+    if (key == Qt::Key_F) {
+        m_fileModeAction->toggle();
+        return true;
+    }
+
+    if (key == Qt::Key_R) {
+        m_remoteModeAction->toggle();
+        return true;
+    }
+
+    if (m_remoteMode) {
+        if (key == Qt::Key_Escape) {
+            m_remoteModeAction->setChecked(false);
+            return true;
+        }
+        if (matches(m_navKeys.paneGroups)) {
+            focusPane(true);
+            return true;
+        }
+        if (matches(m_navKeys.paneProjects)) {
+            focusPane(false);
+            return true;
+        }
+        if (matches(m_navKeys.prevGroup)) {
+            stepGroupSelection(-1);
+            return true;
+        }
+        if (matches(m_navKeys.nextGroup)) {
+            stepGroupSelection(1);
+            return true;
+        }
+        if (matches(m_navKeys.moveUp)) {
+            moveSelectionInList(-1);
+            return true;
+        }
+        if (matches(m_navKeys.moveDown)) {
+            moveSelectionInList(1);
+            return true;
+        }
+        if (matches(m_navKeys.confirm) || key == Qt::Key_Return || key == Qt::Key_Enter) {
+            if (m_groupIndex->hasFocus()) {
+                focusPane(false);
+            } else if (QTreeWidgetItem *cur = m_remoteTree->currentItem()) {
+                openSshHost(cur->data(0, kPathDataRole).toString());
+            }
+            return true;
+        }
+        return QMainWindow::eventFilter(watched, event);
+    }
+
+    if (m_fileMode) {
+        if (key == Qt::Key_H) {
+            toggleHiddenFiles();
+            return true;
+        }
+        if (key == Qt::Key_Escape) {
+            m_fileModeAction->setChecked(false);
+            return true;
+        }
+        if (matches(m_navKeys.paneGroups)) {
+            focusPane(true);
+            return true;
+        }
+        if (matches(m_navKeys.paneProjects)) {
+            focusPane(false);
+            return true;
+        }
+        if (matches(m_navKeys.prevGroup)) {
+            stepGroupSelection(-1);
+            return true;
+        }
+        if (matches(m_navKeys.nextGroup)) {
+            stepGroupSelection(1);
+            return true;
+        }
+        if (matches(m_navKeys.moveUp)) {
+            moveSelectionInList(-1);
+            return true;
+        }
+        if (matches(m_navKeys.moveDown)) {
+            moveSelectionInList(1);
+            return true;
+        }
+        if (!m_groupIndex->hasFocus()) {
+            QTreeWidgetItem *cur = m_fileTree->currentItem();
+            if (matches(m_navKeys.prevAction) || key == Qt::Key_Left) {
+                if (cur) {
+                    if (cur->isExpanded()) {
+                        cur->setExpanded(false);
+                    } else if (cur->parent()) {
+                        m_fileTree->setCurrentItem(cur->parent());
+                        m_fileTree->scrollToItem(cur->parent());
+                    }
+                }
+                return true;
+            }
+            if (matches(m_navKeys.nextAction) || key == Qt::Key_Right) {
+                if (cur) {
+                    const QString path = cur->data(0, kPathDataRole).toString();
+                    if (QFileInfo(path).isDir()) {
+                        if (!cur->isExpanded()) {
+                            cur->setExpanded(true);
+                        } else if (cur->childCount() > 0) {
+                            m_fileTree->setCurrentItem(cur->child(0));
+                            m_fileTree->scrollToItem(cur->child(0));
+                        }
+                    }
+                }
+                return true;
+            }
+            if (matches(m_navKeys.confirm)) {
+                if (cur) {
+                    const QString path = cur->data(0, kPathDataRole).toString();
+                    if (QFileInfo(path).isDir()) {
+                        cur->setExpanded(!cur->isExpanded());
+                    } else {
+                        ConfigViewerDialog dlg(path, this);
+                        dlg.exec();
+                    }
+                }
+                return true;
+            }
+            if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+                if (cur) {
+                    const QString path = cur->data(0, kPathDataRole).toString();
+                    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+                }
+                return true;
+            }
+        }
+        if (m_groupIndex->hasFocus() && (matches(m_navKeys.confirm) || key == Qt::Key_Return || key == Qt::Key_Enter)) {
+            focusPane(false);
+            return true;
+        }
+        return QMainWindow::eventFilter(watched, event);
+    }
+
     if (matches(m_navKeys.paneGroups)) {
         focusPane(true);
         return true;
@@ -878,6 +1149,16 @@ void MainWindow::focusPane(bool groupsPane)
         if (m_groupIndex->count() > 0 && !m_groupIndex->currentItem()) {
             m_groupIndex->setCurrentRow(0);
         }
+    } else if (m_remoteMode) {
+        m_remoteTree->setFocus();
+        if (m_remoteTree->topLevelItemCount() > 0 && !m_remoteTree->currentItem()) {
+            m_remoteTree->setCurrentItem(m_remoteTree->topLevelItem(0));
+        }
+    } else if (m_fileMode) {
+        m_fileTree->setFocus();
+        if (m_fileTree->topLevelItemCount() > 0 && !m_fileTree->currentItem()) {
+            m_fileTree->setCurrentItem(m_fileTree->topLevelItem(0));
+        }
     } else {
         m_projectTree->setFocus();
         if (m_projectTree->topLevelItemCount() > 0 && !m_projectTree->currentItem()) {
@@ -903,6 +1184,40 @@ void MainWindow::moveSelectionInList(int delta)
         m_recentList->setCurrentRow(next);
         if (QListWidgetItem *item = m_recentList->currentItem()) {
             m_selectedProjectPath = item->data(kPathDataRole).toString();
+        }
+        return;
+    }
+
+    if (m_remoteMode) {
+        const int count = m_remoteTree->topLevelItemCount();
+        if (count == 0) {
+            return;
+        }
+        int cur = -1;
+        if (QTreeWidgetItem *item = m_remoteTree->currentItem()) {
+            cur = m_remoteTree->indexOfTopLevelItem(item);
+        }
+        const int next = qBound(0, (cur < 0 ? 0 : cur + delta), count - 1);
+        QTreeWidgetItem *nextItem = m_remoteTree->topLevelItem(next);
+        m_remoteTree->setCurrentItem(nextItem);
+        m_remoteTree->scrollToItem(nextItem);
+        return;
+    }
+
+    if (m_fileMode) {
+        if (m_fileTree->topLevelItemCount() == 0) {
+            return;
+        }
+        QTreeWidgetItem *cur = m_fileTree->currentItem();
+        if (!cur) {
+            cur = m_fileTree->topLevelItem(0);
+            m_fileTree->setCurrentItem(cur);
+            return;
+        }
+        QTreeWidgetItem *nextItem = (delta < 0) ? m_fileTree->itemAbove(cur) : m_fileTree->itemBelow(cur);
+        if (nextItem) {
+            m_fileTree->setCurrentItem(nextItem);
+            m_fileTree->scrollToItem(nextItem);
         }
         return;
     }
@@ -986,15 +1301,40 @@ void MainWindow::updateNavHintBar()
     if (!m_navHintLabel) {
         return;
     }
-    static const QStringList actionNames = {tr("IDE"), tr("CLI"), tr("Agent"), tr("Files")};
-    const QString activeAction = actionNames.value(m_selectedActionIndex, tr("IDE"));
-
     auto keyText = [](const QKeySequence &seq) {
         return seq.toString(QKeySequence::NativeText);
     };
 
+    if (m_remoteMode) {
+        m_navHintLabel->setText(
+            tr("[R/Esc] Project Mode   •   [%1/%2] Pane   •   [%3/%4] Move   •   [%5] Connect SSH   •   [%6/%7] Group   •   [/] Search")
+                .arg(keyText(m_navKeys.paneGroups),
+                     keyText(m_navKeys.paneProjects),
+                     keyText(m_navKeys.moveUp),
+                     keyText(m_navKeys.moveDown),
+                     keyText(m_navKeys.confirm),
+                     keyText(m_navKeys.prevGroup),
+                     keyText(m_navKeys.nextGroup)));
+        return;
+    }
+
+    if (m_fileMode) {
+        m_navHintLabel->setText(
+            tr("[F/Esc] Project Mode   •   [%1/%2] Move   •   [%3] Expand/Preview   •   [%4/%5] Collapse/Expand   •   [H] Hidden: %6   •   [/] Filter")
+                .arg(keyText(m_navKeys.moveUp),
+                     keyText(m_navKeys.moveDown),
+                     keyText(m_navKeys.confirm),
+                     keyText(m_navKeys.prevAction),
+                     keyText(m_navKeys.nextAction),
+                     m_showHiddenFiles ? tr("ON") : tr("OFF")));
+        return;
+    }
+
+    static const QStringList actionNames = {tr("IDE"), tr("CLI"), tr("Agent"), tr("Files")};
+    const QString activeAction = actionNames.value(m_selectedActionIndex, tr("IDE"));
+
     m_navHintLabel->setText(
-        tr("[%1/%2] Pane   •   [%3/%4] Move   •   [%5/%6] Action: %7   •   [%8] Open   •   [%9/%10] Group   •   [/] Search")
+        tr("[F] File Mode   •   [R] Remote   •   [%1/%2] Pane   •   [%3/%4] Move   •   [%5/%6] Action: %7   •   [%8] Open   •   [%9/%10] Group   •   [/] Search")
             .arg(keyText(m_navKeys.paneGroups),
                  keyText(m_navKeys.paneProjects),
                  keyText(m_navKeys.moveUp),
@@ -1005,4 +1345,364 @@ void MainWindow::updateNavHintBar()
                  keyText(m_navKeys.confirm),
                  keyText(m_navKeys.prevGroup),
                  keyText(m_navKeys.nextGroup)));
+}
+
+void MainWindow::toggleFileMode(bool enabled)
+{
+    m_fileMode = enabled;
+    if (enabled && m_remoteMode) {
+        m_remoteModeAction->setChecked(false);
+    }
+    m_statusFilterCombo->setVisible(!enabled && !m_remoteMode);
+    if (enabled) {
+        m_centerStack->setCurrentIndex(1);
+        populateGroups();
+        populateFileTree();
+        m_fileTree->setFocus();
+    } else if (!m_remoteMode) {
+        m_centerStack->setCurrentIndex(0);
+        populateGroups();
+        m_projectTree->setFocus();
+    }
+    updateNavHintBar();
+}
+
+void MainWindow::toggleRemoteMode(bool enabled)
+{
+    m_remoteMode = enabled;
+    if (enabled && m_fileMode) {
+        m_fileModeAction->setChecked(false);
+    }
+    m_statusFilterCombo->setVisible(!enabled && !m_fileMode);
+    if (enabled) {
+        m_sshHosts = ConfigBackupManager::parseSshHosts();
+        m_centerStack->setCurrentIndex(2);
+        populateRemoteGroups();
+        populateRemoteList();
+        m_remoteTree->setFocus();
+    } else if (!m_fileMode) {
+        m_centerStack->setCurrentIndex(0);
+        populateGroups();
+        populateProjectList();
+        m_projectTree->setFocus();
+    }
+    updateNavHintBar();
+}
+
+void MainWindow::toggleHiddenFiles()
+{
+    m_showHiddenFiles = !m_showHiddenFiles;
+    if (m_fileMode) {
+        populateFileTree();
+    }
+    updateNavHintBar();
+}
+
+void MainWindow::populateFileTree(const QString &rootPath)
+{
+    m_fileTree->clear();
+
+    QString baseDir = rootPath;
+    if (baseDir.isEmpty()) {
+        if (!m_activeGroupFilter.isEmpty() && m_activeGroupFilter != QLatin1String("__root__")) {
+            baseDir = QDir(m_workspaceRoot).filePath(m_activeGroupFilter);
+        } else {
+            baseDir = m_workspaceRoot;
+        }
+    }
+
+    QDir dir(baseDir);
+    if (!dir.exists()) {
+        return;
+    }
+
+    QDir::Filters filters = QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot;
+    if (m_showHiddenFiles) {
+        filters |= QDir::Hidden;
+    }
+
+    const QString query = m_searchEdit ? m_searchEdit->text().trimmed().toLower() : QString();
+    const QFileInfoList entries = dir.entryInfoList(filters, QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+    for (const QFileInfo &fi : entries) {
+        if (!query.isEmpty() && !fi.fileName().toLower().contains(query)) {
+            continue;
+        }
+        m_fileTree->addTopLevelItem(makeFileTreeItem(fi));
+    }
+
+    if (m_fileTree->topLevelItemCount() > 0) {
+        m_fileTree->setCurrentItem(m_fileTree->topLevelItem(0));
+    }
+}
+
+QTreeWidgetItem *MainWindow::makeFileTreeItem(const QFileInfo &fi)
+{
+    const QString path = fi.absoluteFilePath();
+    auto *item = new QTreeWidgetItem();
+    item->setText(0, fi.fileName());
+    item->setIcon(0, m_iconProvider->icon(fi));
+    item->setData(0, kPathDataRole, path);
+    item->setToolTip(0, path);
+    item->setText(2, formatTimestamp(fi.lastModified()));
+
+    if (fi.isDir()) {
+        const bool isRepo = m_projectsByPath.contains(path) || ProjectScanner::isGitRepository(path);
+        if (isRepo) {
+            ProjectInfo info = m_projectsByPath.value(path);
+            if (!info.isGitRepo) {
+                info = ProjectScanner::discoverProjects(path, 1).value(0);
+                ProjectScanner::populateProjectDetails(info);
+            }
+            item->setText(1, formatGitStatusText(info));
+            item->setToolTip(1, formatGitStatusTooltip(info));
+            if (info.sizeBytes > 0) {
+                item->setText(3, formatSize(info.sizeBytes));
+            }
+        } else {
+            item->setText(3, QStringLiteral("--"));
+        }
+        item->setTextAlignment(3, Qt::AlignRight | Qt::AlignVCenter);
+
+        // Lazy-load placeholder child
+        auto *placeholder = new QTreeWidgetItem();
+        placeholder->setText(0, tr("Loading..."));
+        item->addChild(placeholder);
+    } else {
+        item->setText(3, formatSize(fi.size()));
+        item->setTextAlignment(3, Qt::AlignRight | Qt::AlignVCenter);
+    }
+    return item;
+}
+
+void MainWindow::onFileItemExpanded(QTreeWidgetItem *item)
+{
+    if (!item) {
+        return;
+    }
+    // Check if it only has the lazy placeholder
+    if (item->childCount() == 1 && item->child(0)->data(0, kPathDataRole).toString().isEmpty()) {
+        delete item->takeChild(0);
+        populateFileChildren(item, item->data(0, kPathDataRole).toString());
+    }
+}
+
+void MainWindow::populateFileChildren(QTreeWidgetItem *parentItem, const QString &dirPath)
+{
+    QDir dir(dirPath);
+    if (!dir.exists()) {
+        return;
+    }
+
+    QDir::Filters filters = QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot;
+    if (m_showHiddenFiles) {
+        filters |= QDir::Hidden;
+    }
+
+    const QFileInfoList entries = dir.entryInfoList(filters, QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+    for (const QFileInfo &fi : entries) {
+        parentItem->addChild(makeFileTreeItem(fi));
+    }
+}
+
+void MainWindow::showFileContextMenu(const QPoint &pos)
+{
+    QTreeWidgetItem *item = m_fileTree->itemAt(pos);
+    if (!item) {
+        return;
+    }
+    m_fileTree->setCurrentItem(item);
+    const QString path = item->data(0, kPathDataRole).toString();
+    const bool isDir = QFileInfo(path).isDir();
+
+    QMenu menu(this);
+    if (isDir) {
+        menu.addAction(item->isExpanded() ? tr("Collapse") : tr("Expand"), [item]() {
+            item->setExpanded(!item->isExpanded());
+        });
+        menu.addSeparator();
+        menu.addAction(tr("Open in IDE"), [this, path]() {
+            openProjectWithCommand(path, m_settings.ideCommand());
+        });
+        menu.addAction(tr("Open in CLI"), [this, path]() {
+            openProjectWithCommand(path, m_settings.terminalCommand());
+        });
+        menu.addAction(tr("Open in Agent"), [this, path]() {
+            openProjectWithCommand(path, m_settings.openCodeCommand());
+        });
+    } else {
+        menu.addAction(tr("Preview in Viewer"), [this, path]() {
+            ConfigViewerDialog dlg(path, this);
+            dlg.exec();
+        });
+    }
+    menu.addAction(tr("Open in System File Manager"), [path]() {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    });
+    menu.addSeparator();
+    menu.addAction(tr("Copy Path"), [this, path]() {
+        QApplication::clipboard()->setText(path);
+        statusBar()->showMessage(tr("Copied path: %1").arg(path), 3000);
+    });
+    menu.exec(m_fileTree->viewport()->mapToGlobal(pos));
+}
+
+void MainWindow::populateRemoteGroups()
+{
+    m_groupIndex->clear();
+
+    QHash<QString, int> counts;
+    for (const SshHostEntry &host : m_sshHosts) {
+        counts[host.group] += 1;
+    }
+
+    auto *allItem = new QListWidgetItem(tr("All Hosts (%1)").arg(m_sshHosts.size()), m_groupIndex);
+    allItem->setData(kGroupDataRole, QString());
+
+    QStringList groups = counts.keys();
+    groups.sort(Qt::CaseInsensitive);
+    for (const QString &group : groups) {
+        auto *item = new QListWidgetItem(QStringLiteral("%1 (%2)").arg(group).arg(counts.value(group)), m_groupIndex);
+        item->setData(kGroupDataRole, group);
+        item->setToolTip(group);
+    }
+
+    for (int i = 0; i < m_groupIndex->count(); ++i) {
+        if (m_groupIndex->item(i)->data(kGroupDataRole).toString() == m_activeRemoteGroup) {
+            m_groupIndex->setCurrentRow(i);
+            return;
+        }
+    }
+    m_activeRemoteGroup.clear();
+    m_groupIndex->setCurrentRow(0);
+}
+
+void MainWindow::populateRemoteList()
+{
+    m_remoteTree->setSortingEnabled(false);
+    m_remoteTree->clear();
+
+    const QString query = m_searchEdit ? m_searchEdit->text().trimmed().toLower() : QString();
+
+    for (const SshHostEntry &host : m_sshHosts) {
+        if (!m_activeRemoteGroup.isEmpty() && host.group != m_activeRemoteGroup) {
+            continue;
+        }
+        if (!query.isEmpty()) {
+            const bool match = host.alias.toLower().contains(query)
+                               || host.group.toLower().contains(query)
+                               || host.hostName.toLower().contains(query)
+                               || host.user.toLower().contains(query);
+            if (!match) {
+                continue;
+            }
+        }
+
+        auto *item = new QTreeWidgetItem(m_remoteTree);
+        item->setText(0, host.alias);
+        item->setData(0, kPathDataRole, host.alias);
+        item->setData(0, kGroupDataRole, host.sourceFile);
+        QFont f = item->font(0);
+        f.setBold(true);
+        item->setFont(0, f);
+
+        item->setText(1, host.group);
+
+        QString addr = host.hostName.isEmpty() ? host.alias : host.hostName;
+        if (!host.user.isEmpty()) {
+            addr.prepend(host.user + QLatin1Char('@'));
+        }
+        if (!host.port.isEmpty() && host.port != QLatin1String("22")) {
+            addr.append(QLatin1Char(':') + host.port);
+        }
+        item->setText(2, addr);
+
+        const QString idOrSource = host.identityFile.isEmpty()
+                                       ? QFileInfo(host.sourceFile).fileName()
+                                       : host.identityFile;
+        item->setText(3, idOrSource);
+        item->setToolTip(3, host.sourceFile);
+
+        auto *btnContainer = new QWidget(m_remoteTree);
+        auto *btnLayout = new QHBoxLayout(btnContainer);
+        btnLayout->setContentsMargins(4, 2, 4, 2);
+        btnLayout->setSpacing(4);
+
+        auto *sshBtn = new QToolButton(btnContainer);
+        sshBtn->setText(tr("SSH"));
+        sshBtn->setAutoRaise(true);
+        sshBtn->setCursor(Qt::PointingHandCursor);
+        sshBtn->setToolTip(tr("Connect: ssh %1").arg(host.alias));
+        connect(sshBtn, &QToolButton::clicked, this, [this, alias = host.alias]() {
+            openSshHost(alias);
+        });
+
+        auto *viewBtn = new QToolButton(btnContainer);
+        viewBtn->setText(tr("Cfg"));
+        viewBtn->setAutoRaise(true);
+        viewBtn->setCursor(Qt::PointingHandCursor);
+        viewBtn->setToolTip(tr("Inspect %1").arg(host.sourceFile));
+        connect(viewBtn, &QToolButton::clicked, this, [this, src = host.sourceFile]() {
+            ConfigViewerDialog dlg(src, this);
+            dlg.exec();
+        });
+
+        btnLayout->addWidget(sshBtn);
+        btnLayout->addWidget(viewBtn);
+        btnLayout->addStretch();
+        m_remoteTree->setItemWidget(item, 4, btnContainer);
+    }
+
+    m_remoteTree->setSortingEnabled(true);
+    m_remoteTree->sortByColumn(0, Qt::AscendingOrder);
+    if (m_remoteTree->topLevelItemCount() > 0) {
+        m_remoteTree->setCurrentItem(m_remoteTree->topLevelItem(0));
+    }
+}
+
+void MainWindow::openSshHost(const QString &alias)
+{
+    if (alias.isEmpty()) {
+        return;
+    }
+    const QString sshCmd = QStringLiteral("ssh %1").arg(shellQuote(alias));
+#if defined(Q_OS_MACOS)
+    QString appleCmd = sshCmd;
+    appleCmd.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+    appleCmd.replace(QLatin1Char('"'), QStringLiteral("\\\""));
+    QProcess::startDetached(QStringLiteral("osascript"),
+                            {QStringLiteral("-e"), QStringLiteral("tell application \"Terminal\" to activate"),
+                             QStringLiteral("-e"), QStringLiteral("tell application \"Terminal\" to do script \"%1\"").arg(appleCmd)});
+#elif defined(Q_OS_WIN)
+    QProcess::startDetached(QStringLiteral("cmd"), {QStringLiteral("/C"), QStringLiteral("start"), QStringLiteral("cmd"), QStringLiteral("/K"), sshCmd});
+#else
+    QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("x-terminal-emulator -e %1").arg(sshCmd)});
+#endif
+    statusBar()->showMessage(tr("Connecting to %1...").arg(alias), 3000);
+}
+
+void MainWindow::showRemoteContextMenu(const QPoint &pos)
+{
+    QTreeWidgetItem *item = m_remoteTree->itemAt(pos);
+    if (!item) {
+        return;
+    }
+    m_remoteTree->setCurrentItem(item);
+    const QString alias = item->data(0, kPathDataRole).toString();
+    const QString sourceFile = item->data(0, kGroupDataRole).toString();
+
+    QMenu menu(this);
+    menu.addAction(tr("Connect via SSH (ssh %1)").arg(alias), [this, alias]() {
+        openSshHost(alias);
+    });
+    menu.addAction(tr("Inspect Config File"), [this, sourceFile]() {
+        ConfigViewerDialog dlg(sourceFile, this);
+        dlg.exec();
+    });
+    menu.addSeparator();
+    menu.addAction(tr("Copy SSH Command"), [this, alias]() {
+        const QString cmd = QStringLiteral("ssh %1").arg(alias);
+        QApplication::clipboard()->setText(cmd);
+        statusBar()->showMessage(tr("Copied: %1").arg(cmd), 3000);
+    });
+    menu.exec(m_remoteTree->viewport()->mapToGlobal(pos));
 }

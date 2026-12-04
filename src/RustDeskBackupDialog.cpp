@@ -60,8 +60,7 @@ void RustDeskBackupDialog::buildUi()
     m_warningBanner = new QLabel(statusGroup);
     m_warningBanner->setWordWrap(true);
     m_warningBanner->setStyleSheet(QStringLiteral(
-        "QLabel { background: #ffeaa7; color: #d63031; border: 1px solid #fdcb6e; "
-        "border-radius: 4px; padding: 6px; font-weight: bold; }"));
+        "QLabel { border: 1px solid palette(mid); border-radius: 4px; padding: 6px; font-weight: bold; }"));
     m_warningBanner->hide();
     statusLayout->addWidget(m_warningBanner);
 
@@ -156,7 +155,6 @@ void RustDeskBackupDialog::updateStatusCard()
 {
     if (!m_clientInfo.isInstalled) {
         m_statusText->setText(tr("RustDesk client configuration not detected."));
-        m_statusText->setStyleSheet(QStringLiteral("color: #e67e22;"));
         m_configPathLabel->setText(tr("Expected location: %1").arg(m_clientInfo.configDir));
         m_serverLabel->setText(QString());
         m_peersLabel->setText(QString());
@@ -167,7 +165,6 @@ void RustDeskBackupDialog::updateStatusCard()
 
     m_backupBtn->setEnabled(true);
     m_statusText->setText(tr("RustDesk client detected"));
-    m_statusText->setStyleSheet(QStringLiteral("color: #27ae60;"));
     m_configPathLabel->setText(tr("Location: %1").arg(m_clientInfo.configDir));
 
     const QString srv = m_clientInfo.rendezvousServer.isEmpty() ? tr("Default / Official") : m_clientInfo.rendezvousServer;

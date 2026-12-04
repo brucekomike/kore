@@ -7,6 +7,7 @@ class AppSettings;
 QT_BEGIN_NAMESPACE
 class QKeySequenceEdit;
 class QLineEdit;
+class QSpinBox;
 QT_END_NAMESPACE
 
 // Simple dialog allowing the user to configure the workspace folder
@@ -31,6 +32,7 @@ private slots:
 private:
     AppSettings *m_settings;
     QLineEdit *m_workspaceEdit = nullptr;
+    QSpinBox *m_scanDepthSpin = nullptr;
     QLineEdit *m_ideEdit = nullptr;
     QLineEdit *m_terminalEdit = nullptr;
     QLineEdit *m_openCodeEdit = nullptr;

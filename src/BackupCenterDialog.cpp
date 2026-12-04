@@ -344,9 +344,6 @@ void BackupCenterDialog::populateRepoTable()
         m_repoTable->setItem(i, 3, new QTableWidgetItem(item.commit));
 
         auto *remoteItem = new QTableWidgetItem(item.remoteUrl.isEmpty() ? tr("(no remote)") : item.remoteUrl);
-        if (item.remoteUrl.isEmpty()) {
-            remoteItem->setForeground(Qt::gray);
-        }
         m_repoTable->setItem(i, 4, remoteItem);
     }
 
@@ -432,7 +429,7 @@ void BackupCenterDialog::refreshSshTab()
             text += tr("<br><b>Key Pairs:</b> %1").arg(info.keyPairs.join(QStringLiteral(", ")).toHtmlEscaped());
         }
         if (!info.permissionsOk) {
-            text += tr("<br><span style='color:#d97706;'><b>Warning:</b> %1</span>")
+            text += tr("<br><b>Warning:</b> %1")
                         .arg(info.permissionWarning.toHtmlEscaped());
         }
         m_sshStatusLabel->setText(text);
@@ -534,7 +531,6 @@ void BackupCenterDialog::refreshDotfilesTab()
         m_dotfileStatusTable->setItem(i, 0, nameItem);
 
         auto *statusItem = new QTableWidgetItem(item.exists ? tr("Found") : tr("Missing"));
-        statusItem->setForeground(item.exists ? QColor(22, 163, 74) : Qt::gray);
         m_dotfileStatusTable->setItem(i, 1, statusItem);
         m_dotfileStatusTable->setItem(i, 2, new QTableWidgetItem(item.exists ? ConfigBackupManager::formatSize(item.sizeBytes) : QStringLiteral("-")));
         m_dotfileStatusTable->setItem(i, 3, new QTableWidgetItem(item.lastModified.isValid() ? item.lastModified.toString(QStringLiteral("yyyy-MM-dd HH:mm")) : QStringLiteral("-")));

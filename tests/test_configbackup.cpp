@@ -16,6 +16,7 @@ private slots:
     void createsAndRestoresSshBackup();
     void inspectsDotfiles();
     void createsAndRestoresDotfilesBackup();
+    void parsesSshConfigAndConfigDHosts();
 
 private:
     static void writeFile(const QString &path, const QByteArray &content);
@@ -140,6 +141,37 @@ void TestConfigBackup::createsAndRestoresDotfilesBackup()
     QVERIFY(!QFileInfo::exists(dstHome + QStringLiteral("/.bashrc")));
     QCOMPARE(readFile(dstHome + QStringLiteral("/.zshrc")), QByteArray("# zshrc\n"));
     QCOMPARE(readFile(dstHome + QStringLiteral("/.gitconfig")), QByteArray("[user]\n\tname = Test\n"));
+}
+
+void TestConfigBackup::parsesSshConfigAndConfigDHosts()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+
+    const QString sshDir = tmp.path() + QStringLiteral("/.ssh");
+    writeFile(sshDir + QStringLiteral("/config"),
+              "Host github\n"
+              "  HostName github.com\n"
+              "  User git\n"
+              "Host *\n"
+              "  ServerAliveInterval 60\n");
+    writeFile(sshDir + QStringLiteral("/config.d/work"),
+              "Host prod-api staging-api\n"
+              "  HostName 10.0.1.50\n"
+              "  User deploy\n"
+              "  Port 2222\n"
+              "  IdentityFile ~/.ssh/id_work\n");
+
+    const QList<SshHostEntry> hosts = ConfigBackupManager::parseSshHosts(sshDir);
+    QCOMPARE(hosts.size(), 3);
+    QCOMPARE(hosts[0].alias, QStringLiteral("github"));
+    QCOMPARE(hosts[0].group, QStringLiteral("config"));
+    QCOMPARE(hosts[0].hostName, QStringLiteral("github.com"));
+    QCOMPARE(hosts[1].alias, QStringLiteral("prod-api"));
+    QCOMPARE(hosts[1].group, QStringLiteral("work"));
+    QCOMPARE(hosts[1].port, QStringLiteral("2222"));
+    QCOMPARE(hosts[2].alias, QStringLiteral("staging-api"));
+    QCOMPARE(hosts[2].group, QStringLiteral("work"));
 }
 
 QTEST_APPLESS_MAIN(TestConfigBackup)

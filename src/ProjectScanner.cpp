@@ -17,8 +17,14 @@ const QSet<QString> &ignoredDirectoryNames()
         QStringLiteral(".git"),
         QStringLiteral(".cache"),
         QStringLiteral(".venv"),
+        QStringLiteral("venv"),
+        QStringLiteral("__pycache__"),
         QStringLiteral("node_modules"),
         QStringLiteral("build"),
+        QStringLiteral("target"),
+        QStringLiteral("dist"),
+        QStringLiteral("out"),
+        QStringLiteral("vendor"),
         QStringLiteral(".Trash"),
         QStringLiteral(".DS_Store"),
         QStringLiteral("DerivedData")
@@ -263,7 +269,7 @@ void ProjectScanner::scanTree(const QString &path, qint64 &size, QDateTime &last
     walkDirectory(path, size, lastModified);
 }
 
-ProjectInfo ProjectScanner::makeProjectInfo(const QString &path, const QString &group, const QString &relativePath)
+ProjectInfo ProjectScanner::makeBasicProjectInfo(const QString &path, const QString &group, const QString &relativePath)
 {
     ProjectInfo info;
     info.name = QFileInfo(path).fileName();
@@ -273,34 +279,71 @@ ProjectInfo ProjectScanner::makeProjectInfo(const QString &path, const QString &
     info.isGitRepo = isGitRepository(path);
 
     if (info.isGitRepo) {
-        info.gitRemoteUrl = gitRemoteUrl(path);
-        info.gitBranch = gitBranch(path);
-        info.gitCommit = gitCommitHash(path);
-        const GitStatusInfo status = readGitStatus(path);
+        info.gitRemoteUrl = readGitConfigValue(path + QStringLiteral("/.git"),
+                                               QStringLiteral("remote \"origin\""),
+                                               QStringLiteral("url"));
+        // Fast .git/HEAD read without spawning git
+        QFile headFile(path + QStringLiteral("/.git/HEAD"));
+        if (headFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const QString line = QString::fromUtf8(headFile.readLine()).trimmed();
+            if (line.startsWith(QStringLiteral("ref: refs/heads/"))) {
+                info.gitBranch = line.mid(16);
+            }
+        }
+    }
+    return info;
+}
+
+void ProjectScanner::populateProjectDetails(ProjectInfo &info)
+{
+    if (info.isGitRepo) {
+        if (info.gitRemoteUrl.isEmpty()) {
+            info.gitRemoteUrl = gitRemoteUrl(info.path);
+        }
+
+        const GitStatusInfo status = readGitStatus(info.path);
         if (!status.branch.isEmpty()) {
             info.gitBranch = status.branch;
+        } else if (info.gitBranch.isEmpty()) {
+            info.gitBranch = gitBranch(info.path);
         }
         info.gitAhead = status.ahead;
         info.gitBehind = status.behind;
         info.gitStagedCount = status.stagedCount;
         info.gitModifiedCount = status.modifiedCount;
         info.gitUntrackedCount = status.untrackedCount;
+
+        // Single git invocation for both last commit time and short commit hash
+        QProcess git;
+        git.setWorkingDirectory(info.path);
+        git.start(QStringLiteral("git"), {QStringLiteral("log"), QStringLiteral("-1"), QStringLiteral("--format=%cI%n%h")});
+        if (git.waitForFinished(2000) && git.exitCode() == 0) {
+            const QStringList lines = QString::fromUtf8(git.readAllStandardOutput()).trimmed().split(QLatin1Char('\n'));
+            if (!lines.isEmpty()) {
+                info.lastUpdateTime = QDateTime::fromString(lines.at(0).trimmed(), Qt::ISODate);
+            }
+            if (lines.size() > 1) {
+                info.gitCommit = lines.at(1).trimmed();
+            }
+        }
     }
 
     qint64 size = 0;
     QDateTime lastModified;
-    scanTree(path, size, lastModified);
+    scanTree(info.path, size, lastModified);
     info.sizeBytes = size;
 
-    info.lastUpdateTime = info.isGitRepo ? lastCommitTime(path) : QDateTime();
     if (!info.lastUpdateTime.isValid()) {
         info.lastUpdateTime = lastModified;
     }
-    return info;
 }
 
-void ProjectScanner::scanDirectoryRecursive(const QDir &currentDir, const QString &workspaceRoot, ProjectList &projects)
+void ProjectScanner::scanDirectoryRecursive(const QDir &currentDir, const QString &workspaceRoot, int depth, int maxDepth, ProjectList &projects)
 {
+    if (depth > maxDepth) {
+        return;
+    }
+
     const QString currentPath = currentDir.absolutePath();
     const QString relFromRoot = QDir(workspaceRoot).relativeFilePath(currentPath);
 
@@ -315,39 +358,42 @@ void ProjectScanner::scanDirectoryRecursive(const QDir &currentDir, const QStrin
         const QString childRel = QDir(workspaceRoot).relativeFilePath(entryPath);
 
         if (isGitRepository(entryPath)) {
-            // Found a git repository!
-            // The containing folder is the relative directory of its parent
             QString groupName = (relFromRoot == QStringLiteral(".") || relFromRoot.isEmpty())
                                     ? QString()
                                     : relFromRoot;
-            projects.append(makeProjectInfo(entryPath, groupName, childRel));
-            // A git repo is a self-contained unit; do not recurse into its working tree
+            projects.append(makeBasicProjectInfo(entryPath, groupName, childRel));
             continue;
         }
 
-        // Not a git repository itself: recurse deeper to locate nested repositories
-        scanDirectoryRecursive(QDir(entryPath), workspaceRoot, projects);
+        if (depth < maxDepth) {
+            scanDirectoryRecursive(QDir(entryPath), workspaceRoot, depth + 1, maxDepth, projects);
+        }
     }
 }
 
-ProjectList ProjectScanner::scan(const QString &workspaceRoot)
+ProjectList ProjectScanner::discoverProjects(const QString &workspaceRoot, int maxDepth)
 {
     ProjectList projects;
-
     QDir root(workspaceRoot);
     if (!root.exists()) {
         return projects;
     }
 
-    // Check if the workspace root itself is a git repository
     if (isGitRepository(workspaceRoot)) {
-        projects.append(makeProjectInfo(workspaceRoot, QStringLiteral("(root)"), QFileInfo(workspaceRoot).fileName()));
+        projects.append(makeBasicProjectInfo(workspaceRoot, QString(), QFileInfo(workspaceRoot).fileName()));
         return projects;
     }
 
-    scanDirectoryRecursive(root, workspaceRoot, projects);
+    const int clampedDepth = qMax(1, maxDepth);
+    scanDirectoryRecursive(root, workspaceRoot, 1, clampedDepth, projects);
+    return projects;
+}
 
-    // If projects were found directly under workspace root, normalize their group
-    // so grouping and navigation behave consistently
+ProjectList ProjectScanner::scan(const QString &workspaceRoot, int maxDepth)
+{
+    ProjectList projects = discoverProjects(workspaceRoot, maxDepth);
+    for (ProjectInfo &info : projects) {
+        populateProjectDetails(info);
+    }
     return projects;
 }

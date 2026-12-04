@@ -14,6 +14,7 @@ private slots:
     void detectsGroupedProjects();
     void computesDirectorySize();
     void parsesGitStatusPorcelain();
+    void respectsMaxScanDepth();
 
 private:
     static void writeFile(const QString &path, const QByteArray &content);
@@ -116,6 +117,24 @@ void TestProjectScanner::parsesGitStatusPorcelain()
     QCOMPARE(dirty.stagedCount, 2);
     QCOMPARE(dirty.modifiedCount, 2);
     QCOMPARE(dirty.untrackedCount, 2);
+}
+
+void TestProjectScanner::respectsMaxScanDepth()
+{
+    QTemporaryDir workspace;
+    QVERIFY(workspace.isValid());
+
+    QDir root(workspace.path());
+    QVERIFY(root.mkpath("lvl1/.git"));                  // depth 1
+    QVERIFY(root.mkpath("g1/lvl2/.git"));               // depth 2
+    QVERIFY(root.mkpath("g1/g2/lvl3/.git"));            // depth 3
+    QVERIFY(root.mkpath("g1/g2/g3/lvl4/.git"));         // depth 4 (beyond default 3)
+
+    const ProjectList depth3 = ProjectScanner::discoverProjects(workspace.path(), 3);
+    QCOMPARE(depth3.size(), 3);
+
+    const ProjectList depth4 = ProjectScanner::discoverProjects(workspace.path(), 4);
+    QCOMPARE(depth4.size(), 4);
 }
 
 QTEST_APPLESS_MAIN(TestProjectScanner)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AppSettings.h"
+#include "ConfigBackupManager.h"
 #include "ProjectInfo.h"
 
 #include <QHash>
@@ -9,12 +10,16 @@
 #include <QPair>
 
 QT_BEGIN_NAMESPACE
+class QAction;
 class QComboBox;
 class QEvent;
+class QFileIconProvider;
+class QFileInfo;
 class QLabel;
 class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
+class QStackedWidget;
 class QToolButton;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -38,9 +43,18 @@ protected:
 
 private slots:
     void refresh();
+    void onDiscoveryFinished(int generation, const QString &workspaceRoot, const ProjectList &projects);
     void onScanFinished(int generation, const QString &workspaceRoot, const ProjectList &projects);
     void openSettingsDialog();
     void openBackupCenter(int initialTab = 0);
+    void openConfigViewer();
+    void toggleFileMode(bool enabled);
+    void toggleRemoteMode(bool enabled);
+    void toggleHiddenFiles();
+    void onFileItemExpanded(QTreeWidgetItem *item);
+    void showFileContextMenu(const QPoint &pos);
+    void showRemoteContextMenu(const QPoint &pos);
+    void openSshHost(const QString &alias);
     void filterProjects();
     void onGroupSelected(QListWidgetItem *item);
     void showProjectContextMenu(const QPoint &pos);
@@ -57,6 +71,11 @@ private:
     void buildUi();
     void populateGroups();
     void populateProjectList();
+    void populateFileTree(const QString &rootPath = QString());
+    void populateFileChildren(QTreeWidgetItem *parentItem, const QString &dirPath);
+    QTreeWidgetItem *makeFileTreeItem(const QFileInfo &fi);
+    void populateRemoteGroups();
+    void populateRemoteList();
     void populateRecentList();
     QWidget *makeQuickOpenWidget(const ProjectInfo &info);
     QString selectedProjectPath() const;
@@ -86,13 +105,24 @@ private:
 
     QLineEdit *m_searchEdit = nullptr;
     QComboBox *m_statusFilterCombo = nullptr;
+    QStackedWidget *m_centerStack = nullptr;
     QTreeWidget *m_projectTree = nullptr;
+    QTreeWidget *m_fileTree = nullptr;
+    QTreeWidget *m_remoteTree = nullptr;
+    QAction *m_fileModeAction = nullptr;
+    QAction *m_remoteModeAction = nullptr;
     QListWidget *m_groupIndex = nullptr;
     QListWidget *m_recentList = nullptr;
     QLabel *m_statusLabel = nullptr;
     QLabel *m_navHintLabel = nullptr;
     QString m_selectedProjectPath;
     int m_selectedActionIndex = 0; // 0=IDE, 1=CLI, 2=Agent, 3=Files
+    bool m_fileMode = false;
+    bool m_remoteMode = false;
+    bool m_showHiddenFiles = false;
+    QList<SshHostEntry> m_sshHosts;
+    QString m_activeRemoteGroup;
+    QFileIconProvider *m_iconProvider = nullptr;
     NavigationKeybindings m_navKeys;
     QList<QPair<QToolButton *, QString>> m_iconButtons;
     QHash<QString, QList<QToolButton *>> m_rowActionButtons;
