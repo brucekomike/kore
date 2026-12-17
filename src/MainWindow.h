@@ -4,6 +4,7 @@
 #include "ConfigBackupManager.h"
 #include "ProjectInfo.h"
 
+#include <QColor>
 #include <QHash>
 #include <QList>
 #include <QMainWindow>
@@ -79,6 +80,7 @@ private:
     void populateRecentList();
     QWidget *makeQuickOpenWidget(const ProjectInfo &info);
     QString selectedProjectPath() const;
+    QStringList selectedProjectPaths() const;
     void openProjectWithCommand(const QString &path, const QString &commandTemplate);
     void updateActionIcons();
     void updateSelectedActionHighlight();
@@ -92,6 +94,7 @@ private:
     static QString formatSize(qint64 bytes);
     static QString formatTimestamp(const QDateTime &dt);
     static QString formatGitStatusText(const ProjectInfo &info);
+    static QColor formatGitStatusColor(const ProjectInfo &info, bool darkMode);
     static QString formatGitStatusTooltip(const ProjectInfo &info);
     static QString normalizeRemoteWebUrl(const QString &remoteUrl);
     static QString shellQuote(const QString &path);
@@ -111,6 +114,7 @@ private:
     QTreeWidget *m_remoteTree = nullptr;
     QAction *m_fileModeAction = nullptr;
     QAction *m_remoteModeAction = nullptr;
+    QAction *m_showHiddenAction = nullptr;
     QListWidget *m_groupIndex = nullptr;
     QListWidget *m_recentList = nullptr;
     QLabel *m_statusLabel = nullptr;

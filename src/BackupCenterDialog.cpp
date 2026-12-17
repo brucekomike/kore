@@ -16,6 +16,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QShortcut>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTableWidgetItem>
@@ -66,6 +67,7 @@ BackupCenterDialog::BackupCenterDialog(const QString &workspaceRoot,
 {
     setWindowTitle(tr("Backup & Migration Center"));
     resize(880, 580);
+    new QShortcut(QKeySequence::Close, this, this, &QDialog::reject);
     m_repoSummary = RepoBackupManager::collectSummary(m_workspaceRoot, m_projects);
     buildUi(initialTab);
     populateRepoTable();

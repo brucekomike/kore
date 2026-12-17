@@ -13,6 +13,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QShortcut>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -21,6 +22,7 @@ SettingsDialog::SettingsDialog(AppSettings *settings, QWidget *parent)
     , m_settings(settings)
 {
     setWindowTitle(tr("kore Settings"));
+    new QShortcut(QKeySequence::Close, this, this, &QDialog::reject);
 
     auto *layout = new QVBoxLayout(this);
     auto *form = new QFormLayout();

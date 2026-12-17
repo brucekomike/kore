@@ -23,13 +23,18 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMenuBar>
 #include <QMetaObject>
+#include <QPainter>
 #include <QPalette>
 #include <QProcess>
 #include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QStatusBar>
+#include <QStyle>
+#include <QStyledItemDelegate>
 #include <QThread>
 #include <QToolBar>
 #include <QToolButton>
@@ -43,6 +48,85 @@ namespace {
 constexpr int kPathDataRole = Qt::UserRole + 1;
 constexpr int kGroupDataRole = Qt::UserRole + 2;
 constexpr int kNumericSortRole = Qt::UserRole + 3;
+
+// Preserves the Git Status column's semantic color even when a row is selected.
+class GitStatusDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+
+        if ((opt.state & QStyle::State_Selected) && !opt.text.isEmpty()) {
+            const QVariant fg = index.data(Qt::ForegroundRole);
+            if (fg.canConvert<QBrush>()) {
+                QColor statusColor = fg.value<QBrush>().color();
+                if (statusColor.isValid()) {
+                    const QStyle *style = opt.widget ? opt.widget->style() : QApplication::style();
+                    const QString text = opt.text;
+                    opt.text.clear();
+                    style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
+
+                    // Ensure high-contrast vivid tint on the dark pill when selected
+                    if (statusColor.lightness() < 185) {
+                        int h = 0, s = 0, l = 0, a = 255;
+                        statusColor.getHsl(&h, &s, &l, &a);
+                        statusColor = QColor::fromHsl(h, qMin(255, s + 20), 185, a);
+                    }
+
+                    const int textWidth = opt.fontMetrics.horizontalAdvance(text);
+                    const int padX = 6;
+                    const int maxPillWidth = qMax(0, opt.rect.width() - 4);
+                    const int pillWidth = qMin(maxPillWidth, textWidth + padX * 2);
+                    const QRect pillRect(
+                        opt.rect.left() + 2,
+                        opt.rect.center().y() - (opt.fontMetrics.height() + 4) / 2,
+                        pillWidth,
+                        opt.fontMetrics.height() + 4);
+
+                    painter->save();
+                    painter->setRenderHint(QPainter::Antialiasing, true);
+                    painter->setPen(Qt::NoPen);
+                    painter->setBrush(QColor(15, 23, 42, 165));
+                    painter->drawRoundedRect(pillRect, 5.0, 5.0);
+
+                    painter->setPen(statusColor);
+                    painter->setFont(opt.font);
+                    const int innerWidth = qMax(0, pillRect.width() - padX * 2);
+                    const QString displayText = (textWidth <= innerWidth)
+                                                    ? text
+                                                    : opt.fontMetrics.elidedText(text, Qt::ElideRight, innerWidth);
+                    painter->drawText(pillRect.adjusted(padX, 0, -padX, 0), Qt::AlignVCenter | Qt::AlignLeft, displayText);
+                    painter->restore();
+                    return;
+                }
+            }
+        }
+
+        QStyledItemDelegate::paint(painter, option, index);
+    }
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        return QStyledItemDelegate::sizeHint(option, index) + QSize(16, 0);
+    }
+};
+
+QString vscodeCommand()
+{
+    if (!QStandardPaths::findExecutable(QStringLiteral("code")).isEmpty()) {
+        return QStringLiteral("code %1");
+    }
+#if defined(Q_OS_MACOS)
+    if (QFileInfo::exists(QStringLiteral("/Applications/Visual Studio Code.app"))) {
+        return QStringLiteral("open -a \"Visual Studio Code\" %1");
+    }
+#endif
+    return QStringLiteral("code %1");
+}
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
@@ -67,6 +151,9 @@ void MainWindow::changeEvent(QEvent *event)
     if (event->type() == QEvent::PaletteChange) {
         updateActionIcons();
         populateProjectList();
+        if (m_fileMode) {
+            populateFileTree();
+        }
     }
 }
 
@@ -81,11 +168,10 @@ void MainWindow::buildUi()
     toolBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 
     QAction *refreshAction = toolBar->addAction(tr("Refresh"));
-#if defined(Q_OS_MACOS)
-    refreshAction->setShortcut(QKeySequence(Qt::META | Qt::Key_R));
-#else
     refreshAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_R));
-#endif
+    refreshAction->setShortcutContext(Qt::WindowShortcut);
+    refreshAction->setToolTip(tr("Refresh workspace (%1)").arg(refreshAction->shortcut().toString(QKeySequence::NativeText)));
+    addAction(refreshAction);
     connect(refreshAction, &QAction::triggered, this, &MainWindow::refresh);
 
     // Unified Backup Utils button with dropdown menu
@@ -130,7 +216,8 @@ void MainWindow::buildUi()
 
     QAction *settingsAction = toolBar->addAction(tr("Settings"));
 #if defined(Q_OS_MACOS)
-    settingsAction->setShortcut(QKeySequence(Qt::META | Qt::Key_Comma));
+    settingsAction->setShortcut(QKeySequence::Preferences);
+    settingsAction->setMenuRole(QAction::PreferencesRole);
 #else
     settingsAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Comma));
 #endif
@@ -184,7 +271,48 @@ void MainWindow::buildUi()
     connect(m_searchEdit, &QLineEdit::textChanged, this, &MainWindow::filterProjects);
 
     auto *findShortcut = new QShortcut(QKeySequence::Find, this);
-    connect(findShortcut, &QShortcut::activated, m_searchEdit, qOverload<>(&QLineEdit::setFocus));
+    connect(findShortcut, &QShortcut::activated, this, [this]() {
+        m_searchEdit->setFocus();
+        m_searchEdit->selectAll();
+    });
+
+#if defined(Q_OS_MACOS)
+    QMenu *fileMenu = menuBar()->addMenu(tr("File"));
+    QAction *openIdeAction = fileMenu->addAction(tr("Open in IDE"), this, &MainWindow::openInIde);
+    openIdeAction->setShortcut(QKeySequence::Open);
+    fileMenu->addAction(tr("Open in Terminal"), this, &MainWindow::openInTerminal);
+    fileMenu->addAction(tr("Reveal in Finder"), this, &MainWindow::openInFileManager);
+    fileMenu->addSeparator();
+    fileMenu->addAction(refreshAction);
+    fileMenu->addAction(viewerAction);
+    fileMenu->addAction(settingsAction);
+    fileMenu->addSeparator();
+    QAction *closeAction = fileMenu->addAction(tr("Close Window"), this, &QWidget::close);
+    closeAction->setShortcut(QKeySequence::Close);
+    QAction *quitAction = fileMenu->addAction(tr("Quit"), qApp, &QApplication::quit);
+    quitAction->setShortcut(QKeySequence::Quit);
+    quitAction->setMenuRole(QAction::QuitRole);
+
+    QMenu *viewMenu = menuBar()->addMenu(tr("View"));
+    QAction *projectModeAction = viewMenu->addAction(tr("Project Mode"), this, [this]() {
+        m_fileModeAction->setChecked(false);
+        m_remoteModeAction->setChecked(false);
+    });
+    projectModeAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_1));
+    m_fileModeAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_2));
+    viewMenu->addAction(m_fileModeAction);
+    m_remoteModeAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_3));
+    viewMenu->addAction(m_remoteModeAction);
+    viewMenu->addSeparator();
+    m_showHiddenAction = viewMenu->addAction(tr("Show Hidden Files"), this, &MainWindow::toggleHiddenFiles);
+    m_showHiddenAction->setCheckable(true);
+    m_showHiddenAction->setChecked(m_showHiddenFiles);
+    m_showHiddenAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Period));
+
+    QMenu *windowMenu = menuBar()->addMenu(tr("Window"));
+    QAction *minimizeAction = windowMenu->addAction(tr("Minimize"), this, &QWidget::showMinimized);
+    minimizeAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
+#endif
 
     m_statusFilterCombo = new QComboBox(centerPanel);
     m_statusFilterCombo->addItem(tr("All Statuses"), QStringLiteral("all"));
@@ -204,18 +332,24 @@ void MainWindow::buildUi()
     m_projectTree->setUniformRowHeights(true);
     m_projectTree->setAlternatingRowColors(true);
     m_projectTree->setSortingEnabled(true);
-    m_projectTree->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_projectTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_projectTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_projectTree->setItemDelegateForColumn(1, new GitStatusDelegate(m_projectTree));
     m_projectTree->setStyleSheet(QStringLiteral(
         "QTreeWidget::item { padding: 4px 2px; min-height: 32px; }"));
 
     QHeaderView *header = m_projectTree->header();
     header->setStretchLastSection(false);
-    header->setSectionResizeMode(0, QHeaderView::Stretch);
-    header->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    header->setMinimumSectionSize(50);
+    header->setSectionResizeMode(0, QHeaderView::Interactive);
+    header->setSectionResizeMode(1, QHeaderView::Interactive);
+    header->setSectionResizeMode(2, QHeaderView::Interactive);
+    header->setSectionResizeMode(3, QHeaderView::Interactive);
     header->setSectionResizeMode(4, QHeaderView::Fixed);
+    header->resizeSection(0, 250);
+    header->resizeSection(1, 300);
+    header->resizeSection(2, 130);
+    header->resizeSection(3, 80);
     header->resizeSection(4, 168);
 
     connect(m_projectTree, &QTreeWidget::customContextMenuRequested, this, &MainWindow::showProjectContextMenu);
@@ -242,16 +376,22 @@ void MainWindow::buildUi()
     m_fileTree->setItemsExpandable(true);
     m_fileTree->setUniformRowHeights(true);
     m_fileTree->setAlternatingRowColors(true);
-    m_fileTree->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_fileTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_fileTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_fileTree->setItemDelegateForColumn(1, new GitStatusDelegate(m_fileTree));
     m_fileTree->setStyleSheet(QStringLiteral(
         "QTreeWidget::item { padding: 3px 2px; min-height: 26px; }"));
     QHeaderView *fileHeader = m_fileTree->header();
     fileHeader->setStretchLastSection(false);
-    fileHeader->setSectionResizeMode(0, QHeaderView::Stretch);
-    fileHeader->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    fileHeader->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    fileHeader->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    fileHeader->setMinimumSectionSize(50);
+    fileHeader->setSectionResizeMode(0, QHeaderView::Interactive);
+    fileHeader->setSectionResizeMode(1, QHeaderView::Interactive);
+    fileHeader->setSectionResizeMode(2, QHeaderView::Interactive);
+    fileHeader->setSectionResizeMode(3, QHeaderView::Interactive);
+    fileHeader->resizeSection(0, 300);
+    fileHeader->resizeSection(1, 300);
+    fileHeader->resizeSection(2, 140);
+    fileHeader->resizeSection(3, 90);
 
     connect(m_fileTree, &QTreeWidget::itemExpanded, this, &MainWindow::onFileItemExpanded);
     connect(m_fileTree, &QTreeWidget::customContextMenuRequested, this, &MainWindow::showFileContextMenu);
@@ -278,17 +418,22 @@ void MainWindow::buildUi()
     m_remoteTree->setUniformRowHeights(true);
     m_remoteTree->setAlternatingRowColors(true);
     m_remoteTree->setSortingEnabled(true);
-    m_remoteTree->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_remoteTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_remoteTree->setContextMenuPolicy(Qt::CustomContextMenu);
     m_remoteTree->setStyleSheet(QStringLiteral(
         "QTreeWidget::item { padding: 4px 2px; min-height: 30px; }"));
     QHeaderView *remoteHeader = m_remoteTree->header();
     remoteHeader->setStretchLastSection(false);
-    remoteHeader->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    remoteHeader->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    remoteHeader->setSectionResizeMode(2, QHeaderView::Stretch);
-    remoteHeader->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    remoteHeader->setMinimumSectionSize(50);
+    remoteHeader->setSectionResizeMode(0, QHeaderView::Interactive);
+    remoteHeader->setSectionResizeMode(1, QHeaderView::Interactive);
+    remoteHeader->setSectionResizeMode(2, QHeaderView::Interactive);
+    remoteHeader->setSectionResizeMode(3, QHeaderView::Interactive);
     remoteHeader->setSectionResizeMode(4, QHeaderView::Fixed);
+    remoteHeader->resizeSection(0, 170);
+    remoteHeader->resizeSection(1, 130);
+    remoteHeader->resizeSection(2, 240);
+    remoteHeader->resizeSection(3, 180);
     remoteHeader->resizeSection(4, 110);
 
     connect(m_remoteTree, &QTreeWidget::customContextMenuRequested, this, &MainWindow::showRemoteContextMenu);
@@ -331,6 +476,11 @@ void MainWindow::buildUi()
 
 void MainWindow::refresh()
 {
+    if (m_remoteMode) {
+        m_sshHosts = ConfigBackupManager::parseSshHosts();
+        populateRemoteGroups();
+        populateRemoteList();
+    }
     const int gen = ++m_scanGeneration;
     const QString root = WorkspaceResolver::resolve(m_settings.workspaceOverride());
     const int depth = m_settings.scanDepth();
@@ -498,6 +648,7 @@ void MainWindow::populateProjectList()
 
     const QString query = m_searchEdit ? m_searchEdit->text().trimmed().toLower() : QString();
     const QString statusMode = m_statusFilterCombo ? m_statusFilterCombo->currentData().toString() : QStringLiteral("all");
+    const bool darkMode = palette().color(QPalette::Window).lightness() < 128;
 
     for (const ProjectInfo &info : m_projectsByPath) {
         if (m_activeGroupFilter == QLatin1String("__root__")) {
@@ -538,6 +689,7 @@ void MainWindow::populateProjectList()
         item->setFont(0, nameFont);
 
         item->setText(1, formatGitStatusText(info));
+        item->setForeground(1, formatGitStatusColor(info, darkMode));
         item->setToolTip(1, formatGitStatusTooltip(info));
 
         item->setText(2, formatTimestamp(info.lastUpdateTime));
@@ -669,6 +821,30 @@ QString MainWindow::selectedProjectPath() const
     return QString();
 }
 
+QStringList MainWindow::selectedProjectPaths() const
+{
+    if (m_recentList && m_recentList->hasFocus() && m_recentList->currentItem()) {
+        const QString p = m_recentList->currentItem()->data(kPathDataRole).toString();
+        return p.isEmpty() ? QStringList{} : QStringList{p};
+    }
+    if (m_projectTree && !m_projectTree->selectedItems().isEmpty()) {
+        QStringList paths;
+        const QList<QTreeWidgetItem *> items = m_projectTree->selectedItems();
+        paths.reserve(items.size());
+        for (QTreeWidgetItem *item : items) {
+            const QString p = item->data(0, kPathDataRole).toString();
+            if (!p.isEmpty() && !paths.contains(p)) {
+                paths.append(p);
+            }
+        }
+        if (!paths.isEmpty()) {
+            return paths;
+        }
+    }
+    const QString single = selectedProjectPath();
+    return single.isEmpty() ? QStringList{} : QStringList{single};
+}
+
 void MainWindow::openProjectWithCommand(const QString &path, const QString &commandTemplate)
 {
     if (path.isEmpty()) {
@@ -686,23 +862,28 @@ void MainWindow::openProjectWithCommand(const QString &path, const QString &comm
 
 void MainWindow::openInIde()
 {
-    openProjectWithCommand(selectedProjectPath(), m_settings.ideCommand());
+    for (const QString &path : selectedProjectPaths()) {
+        openProjectWithCommand(path, m_settings.ideCommand());
+    }
 }
 
 void MainWindow::openInTerminal()
 {
-    openProjectWithCommand(selectedProjectPath(), m_settings.terminalCommand());
+    for (const QString &path : selectedProjectPaths()) {
+        openProjectWithCommand(path, m_settings.terminalCommand());
+    }
 }
 
 void MainWindow::openInOpenCode()
 {
-    openProjectWithCommand(selectedProjectPath(), m_settings.openCodeCommand());
+    for (const QString &path : selectedProjectPaths()) {
+        openProjectWithCommand(path, m_settings.openCodeCommand());
+    }
 }
 
 void MainWindow::openInFileManager()
 {
-    const QString path = selectedProjectPath();
-    if (!path.isEmpty()) {
+    for (const QString &path : selectedProjectPaths()) {
         QDesktopServices::openUrl(QUrl::fromLocalFile(path));
     }
 }
@@ -718,10 +899,14 @@ void MainWindow::openRemoteInBrowser()
 
 void MainWindow::copySelectedPath()
 {
-    const QString path = selectedProjectPath();
-    if (!path.isEmpty()) {
-        QApplication::clipboard()->setText(path);
-        statusBar()->showMessage(tr("Copied path: %1").arg(path), 3000);
+    const QStringList paths = selectedProjectPaths();
+    if (!paths.isEmpty()) {
+        QApplication::clipboard()->setText(paths.join(QLatin1Char('\n')));
+        if (paths.size() == 1) {
+            statusBar()->showMessage(tr("Copied path: %1").arg(paths.first()), 3000);
+        } else {
+            statusBar()->showMessage(tr("Copied %1 paths").arg(paths.size()), 3000);
+        }
     }
 }
 
@@ -731,7 +916,9 @@ void MainWindow::showProjectContextMenu(const QPoint &pos)
     if (!item) {
         return;
     }
-    m_projectTree->setCurrentItem(item);
+    if (!item->isSelected()) {
+        m_projectTree->setCurrentItem(item);
+    }
     m_selectedProjectPath = item->data(0, kPathDataRole).toString();
 
     QMenu menu(this);
@@ -829,30 +1016,59 @@ QString MainWindow::formatTimestamp(const QDateTime &dt)
 QString MainWindow::formatGitStatusText(const ProjectInfo &info)
 {
     if (!info.isGitRepo) {
-        return tr("not git");
+        return tr("not a git repo");
     }
     const QString branch = info.gitBranch.isEmpty() ? QStringLiteral("HEAD") : info.gitBranch;
-    QStringList parts;
+    QStringList changeParts;
     if (info.gitStagedCount > 0) {
-        parts.append(QStringLiteral("%1+").arg(info.gitStagedCount));
+        changeParts.append(tr("%1 staged").arg(info.gitStagedCount));
     }
     if (info.gitModifiedCount > 0) {
-        parts.append(QStringLiteral("%1M").arg(info.gitModifiedCount));
+        changeParts.append(tr("%1 modified").arg(info.gitModifiedCount));
     }
     if (info.gitUntrackedCount > 0) {
-        parts.append(QStringLiteral("%1?").arg(info.gitUntrackedCount));
-    }
-    if (info.gitAhead > 0) {
-        parts.append(QStringLiteral("↑%1").arg(info.gitAhead));
-    }
-    if (info.gitBehind > 0) {
-        parts.append(QStringLiteral("↓%1").arg(info.gitBehind));
+        changeParts.append(tr("%1 untracked").arg(info.gitUntrackedCount));
     }
 
-    if (parts.isEmpty()) {
-        return QStringLiteral("%1  •  ✓ clean").arg(branch);
+    QStringList syncParts;
+    if (info.gitAhead > 0) {
+        syncParts.append(tr("↑%1 ahead").arg(info.gitAhead));
     }
-    return QStringLiteral("%1  •  ● %2").arg(branch, parts.join(QLatin1Char(' ')));
+    if (info.gitBehind > 0) {
+        syncParts.append(tr("↓%1 behind").arg(info.gitBehind));
+    }
+
+    if (changeParts.isEmpty()) {
+        if (syncParts.isEmpty()) {
+            return tr("%1  •  ✓ clean").arg(branch);
+        }
+        return tr("%1  •  ✓ clean  •  %2").arg(branch, syncParts.join(QStringLiteral(", ")));
+    }
+    QStringList allParts = changeParts + syncParts;
+    return tr("%1  •  ● %2").arg(branch, allParts.join(QStringLiteral(", ")));
+}
+
+QColor MainWindow::formatGitStatusColor(const ProjectInfo &info, bool darkMode)
+{
+    if (!info.isGitRepo) {
+        return darkMode ? QColor(0x8e, 0x8e, 0x93) : QColor(0x6e, 0x6e, 0x73);
+    }
+    if (info.gitModifiedCount > 0) {
+        return darkMode ? QColor(0xff, 0xb3, 0x40) : QColor(0xc2, 0x62, 0x00);
+    }
+    if (info.gitUntrackedCount > 0) {
+        return darkMode ? QColor(0xff, 0x78, 0x75) : QColor(0xc9, 0x3b, 0x3b);
+    }
+    if (info.gitStagedCount > 0) {
+        return darkMode ? QColor(0x4d, 0xd0, 0xe1) : QColor(0x00, 0x7c, 0x91);
+    }
+    if (info.gitBehind > 0) {
+        return darkMode ? QColor(0xb3, 0x88, 0xff) : QColor(0x6b, 0x3f, 0xa0);
+    }
+    if (info.gitAhead > 0) {
+        return darkMode ? QColor(0x64, 0xb5, 0xf6) : QColor(0x15, 0x65, 0xc0);
+    }
+    return darkMode ? QColor(0x66, 0xbb, 0x6a) : QColor(0x1e, 0x7e, 0x34);
 }
 
 QString MainWindow::formatGitStatusTooltip(const ProjectInfo &info)
@@ -942,6 +1158,58 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
         return QMainWindow::eventFilter(watched, event);
     }
 
+    if (keyEvent->matches(QKeySequence::Copy)) {
+        if (m_remoteMode) {
+            QStringList cmds;
+            const QList<QTreeWidgetItem *> selected = m_remoteTree->selectedItems();
+            for (QTreeWidgetItem *item : selected) {
+                const QString alias = item->data(0, kPathDataRole).toString();
+                if (!alias.isEmpty()) {
+                    cmds.append(QStringLiteral("ssh %1").arg(alias));
+                }
+            }
+            if (cmds.isEmpty()) {
+                if (QTreeWidgetItem *cur = m_remoteTree->currentItem()) {
+                    cmds.append(QStringLiteral("ssh %1").arg(cur->data(0, kPathDataRole).toString()));
+                }
+            }
+            if (!cmds.isEmpty()) {
+                QApplication::clipboard()->setText(cmds.join(QLatin1Char('\n')));
+                statusBar()->showMessage(
+                    cmds.size() == 1 ? tr("Copied: %1").arg(cmds.first()) : tr("Copied %1 SSH commands").arg(cmds.size()),
+                    3000);
+            }
+            return true;
+        }
+        if (m_fileMode) {
+            QStringList paths;
+            const QList<QTreeWidgetItem *> selected = m_fileTree->selectedItems();
+            for (QTreeWidgetItem *item : selected) {
+                const QString path = item->data(0, kPathDataRole).toString();
+                if (!path.isEmpty() && !paths.contains(path)) {
+                    paths.append(path);
+                }
+            }
+            if (paths.isEmpty()) {
+                if (QTreeWidgetItem *cur = m_fileTree->currentItem()) {
+                    const QString path = cur->data(0, kPathDataRole).toString();
+                    if (!path.isEmpty()) {
+                        paths.append(path);
+                    }
+                }
+            }
+            if (!paths.isEmpty()) {
+                QApplication::clipboard()->setText(paths.join(QLatin1Char('\n')));
+                statusBar()->showMessage(
+                    paths.size() == 1 ? tr("Copied path: %1").arg(paths.first()) : tr("Copied %1 paths").arg(paths.size()),
+                    3000);
+            }
+            return true;
+        }
+        copySelectedPath();
+        return true;
+    }
+
     if (mods != Qt::NoModifier) {
         return QMainWindow::eventFilter(watched, event);
     }
@@ -1010,6 +1278,34 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     if (m_fileMode) {
         if (key == Qt::Key_H) {
             toggleHiddenFiles();
+            return true;
+        }
+        if (key == Qt::Key_V) {
+            const bool openInVSCode = (keyEvent->modifiers() & Qt::ShiftModifier) != 0;
+            QStringList pathsToOpen;
+            QList<QTreeWidgetItem *> targets = m_fileTree->selectedItems();
+            if (targets.isEmpty()) {
+                if (QTreeWidgetItem *cur = m_fileTree->currentItem()) {
+                    targets.append(cur);
+                }
+            }
+            for (QTreeWidgetItem *item : targets) {
+                const QString path = item->data(0, kPathDataRole).toString();
+                if (path.isEmpty()) {
+                    continue;
+                }
+                const QFileInfo fi(path);
+                const QString targetPath = openInVSCode
+                                               ? fi.absoluteFilePath()
+                                               : (fi.isDir() ? fi.absoluteFilePath() : fi.absolutePath());
+                if (!pathsToOpen.contains(targetPath)) {
+                    pathsToOpen.append(targetPath);
+                }
+            }
+            const QString command = openInVSCode ? vscodeCommand() : m_settings.terminalCommand();
+            for (const QString &targetPath : pathsToOpen) {
+                openProjectWithCommand(targetPath, command);
+            }
             return true;
         }
         if (key == Qt::Key_Escape) {
@@ -1320,7 +1616,7 @@ void MainWindow::updateNavHintBar()
 
     if (m_fileMode) {
         m_navHintLabel->setText(
-            tr("[F/Esc] Project Mode   •   [%1/%2] Move   •   [%3] Expand/Preview   •   [%4/%5] Collapse/Expand   •   [H] Hidden: %6   •   [/] Filter")
+            tr("[F/Esc] Project Mode   •   [%1/%2] Move   •   [%3] Expand/Preview   •   [%4/%5] Collapse/Expand   •   [V] CLI   •   [Shift+V] VS Code   •   [H] Hidden: %6   •   [/] Filter")
                 .arg(keyText(m_navKeys.moveUp),
                      keyText(m_navKeys.moveDown),
                      keyText(m_navKeys.confirm),
@@ -1392,6 +1688,9 @@ void MainWindow::toggleRemoteMode(bool enabled)
 void MainWindow::toggleHiddenFiles()
 {
     m_showHiddenFiles = !m_showHiddenFiles;
+    if (m_showHiddenAction) {
+        m_showHiddenAction->setChecked(m_showHiddenFiles);
+    }
     if (m_fileMode) {
         populateFileTree();
     }
@@ -1454,6 +1753,7 @@ QTreeWidgetItem *MainWindow::makeFileTreeItem(const QFileInfo &fi)
                 ProjectScanner::populateProjectDetails(info);
             }
             item->setText(1, formatGitStatusText(info));
+            item->setForeground(1, formatGitStatusColor(info, palette().color(QPalette::Window).lightness() < 128));
             item->setToolTip(1, formatGitStatusTooltip(info));
             if (info.sizeBytes > 0) {
                 item->setText(3, formatSize(info.sizeBytes));
@@ -1510,7 +1810,9 @@ void MainWindow::showFileContextMenu(const QPoint &pos)
     if (!item) {
         return;
     }
-    m_fileTree->setCurrentItem(item);
+    if (!item->isSelected()) {
+        m_fileTree->setCurrentItem(item);
+    }
     const QString path = item->data(0, kPathDataRole).toString();
     const bool isDir = QFileInfo(path).isDir();
 
@@ -1523,7 +1825,10 @@ void MainWindow::showFileContextMenu(const QPoint &pos)
         menu.addAction(tr("Open in IDE"), [this, path]() {
             openProjectWithCommand(path, m_settings.ideCommand());
         });
-        menu.addAction(tr("Open in CLI"), [this, path]() {
+        menu.addAction(tr("Open in VS Code (Shift+V)"), [this, path]() {
+            openProjectWithCommand(path, vscodeCommand());
+        });
+        menu.addAction(tr("Open in CLI (V)"), [this, path]() {
             openProjectWithCommand(path, m_settings.terminalCommand());
         });
         menu.addAction(tr("Open in Agent"), [this, path]() {
@@ -1533,6 +1838,12 @@ void MainWindow::showFileContextMenu(const QPoint &pos)
         menu.addAction(tr("Preview in Viewer"), [this, path]() {
             ConfigViewerDialog dlg(path, this);
             dlg.exec();
+        });
+        menu.addAction(tr("Open in VS Code (Shift+V)"), [this, path]() {
+            openProjectWithCommand(path, vscodeCommand());
+        });
+        menu.addAction(tr("Open Folder in CLI (V)"), [this, path]() {
+            openProjectWithCommand(QFileInfo(path).absolutePath(), m_settings.terminalCommand());
         });
     }
     menu.addAction(tr("Open in System File Manager"), [path]() {

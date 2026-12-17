@@ -17,6 +17,7 @@
 #include <QListWidgetItem>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QShortcut>
 #include <QSplitter>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -31,6 +32,7 @@ ConfigViewerDialog::ConfigViewerDialog(const QString &initialFilePath, QWidget *
 {
     setWindowTitle(tr("Config & File Viewer"));
     resize(920, 620);
+    new QShortcut(QKeySequence::Close, this, this, &QDialog::reject);
     buildUi();
     populateConfigList();
 
@@ -74,6 +76,9 @@ void ConfigViewerDialog::buildUi()
     headerRow->addWidget(m_fileInfoLabel, 1);
 
     auto *reloadBtn = new QPushButton(tr("Reload"), rightPanel);
+    const QKeySequence reloadSeq(Qt::CTRL | Qt::Key_R);
+    reloadBtn->setToolTip(tr("Reload file (%1)").arg(reloadSeq.toString(QKeySequence::NativeText)));
+    new QShortcut(reloadSeq, this, this, &ConfigViewerDialog::reloadCurrentFile);
     connect(reloadBtn, &QPushButton::clicked, this, &ConfigViewerDialog::reloadCurrentFile);
     auto *copyBtn = new QPushButton(tr("Copy"), rightPanel);
     connect(copyBtn, &QPushButton::clicked, this, &ConfigViewerDialog::copyContents);

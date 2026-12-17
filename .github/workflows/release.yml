@@ -47,7 +47,7 @@ jobs:
 
   macos:
     name: macOS package
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install Qt
@@ -55,12 +55,10 @@ jobs:
       - name: Generate macOS icon
         run: ./packaging/generate-icns.sh
       - name: Build
-        run: cmake -B build -S . -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" && cmake --build build --config Release
+        run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" && cmake --build build --config Release
       - name: Test
         run: ctest --test-dir build --output-on-failure
-      - name: Bundle Qt frameworks
-        run: "$(brew --prefix qt)/bin/macdeployqt build/kore.app"
-      - name: Package
+      - name: Bundle Qt frameworks & Package DMG
         run: |
           "$(brew --prefix qt)/bin/macdeployqt" build/kore.app -dmg
           mv build/kore.dmg kore-macos.dmg
