@@ -1,5 +1,6 @@
 #include "SettingsDialog.h"
 #include "AppSettings.h"
+#include "GitConfigManager.h"
 
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -12,14 +13,16 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QShortcut>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
-SettingsDialog::SettingsDialog(AppSettings *settings, QWidget *parent)
+SettingsDialog::SettingsDialog(AppSettings *settings, const QString &workspaceRoot, QWidget *parent)
     : QDialog(parent)
     , m_settings(settings)
+    , m_workspaceRoot(workspaceRoot)
 {
     setWindowTitle(tr("kore Settings"));
     new QShortcut(QKeySequence::Close, this, this, &QDialog::reject);
@@ -124,6 +127,39 @@ SettingsDialog::SettingsDialog(AppSettings *settings, QWidget *parent)
     navLayout->addLayout(navGrid);
     layout->addWidget(navGroup);
 
+    // Global .gitignore preset
+    auto *gitIgnoreGroup = new QGroupBox(tr("Global Git Ignore"), this);
+    auto *gitIgnoreLayout = new QHBoxLayout(gitIgnoreGroup);
+    const QString currentExcludes = GitConfigManager::currentGlobalExcludesFile();
+    m_globalGitignoreLabel = new QLabel(
+        currentExcludes.isEmpty()
+            ? tr("core.excludesfile: not set (default target: %1)").arg(GitConfigManager::defaultGlobalGitignorePath())
+            : tr("core.excludesfile: %1").arg(currentExcludes),
+        gitIgnoreGroup);
+    m_globalGitignoreLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto *applyPresetBtn = new QPushButton(tr("Apply Preset (~/.gitignore)"), gitIgnoreGroup);
+    connect(applyPresetBtn, &QPushButton::clicked, this, &SettingsDialog::applyGlobalGitignorePreset);
+    gitIgnoreLayout->addWidget(m_globalGitignoreLabel, 1);
+    gitIgnoreLayout->addWidget(applyPresetBtn);
+    layout->addWidget(gitIgnoreGroup);
+
+    // Workspace skip config (.config/.workspace-clean.conf)
+    if (!m_workspaceRoot.trimmed().isEmpty()) {
+        auto *skipGroup = new QGroupBox(
+            tr("Workspace Skip Config (%1)").arg(GitConfigManager::workspaceCleanConfigPath(m_workspaceRoot)),
+            this);
+        auto *skipLayout = new QVBoxLayout(skipGroup);
+        skipLayout->addWidget(new QLabel(tr("Lines: 'skip-repo <pattern>' or 'skip-branch-review <pattern>' (relative to workspace root)."), skipGroup));
+        m_skipConfigEdit = new QPlainTextEdit(skipGroup);
+        m_skipConfigEdit->setPlainText(GitConfigManager::readWorkspaceCleanConfigText(m_workspaceRoot));
+        m_skipConfigEdit->setMaximumHeight(110);
+        connect(m_skipConfigEdit, &QPlainTextEdit::textChanged, this, [this]() {
+            m_skipConfigDirty = true;
+        });
+        skipLayout->addWidget(m_skipConfigEdit);
+        layout->addWidget(skipGroup);
+    }
+
     auto *clearHistoryButton = new QPushButton(tr("Clear Recent History"), this);
     connect(clearHistoryButton, &QPushButton::clicked, this, &SettingsDialog::clearRecentHistory);
     layout->addWidget(clearHistoryButton);
@@ -175,6 +211,19 @@ void SettingsDialog::detectAgentIde()
     }
 }
 
+void SettingsDialog::applyGlobalGitignorePreset()
+{
+    const QString target = GitConfigManager::defaultGlobalGitignorePath();
+    QString err;
+    if (!GitConfigManager::applyGlobalGitignorePreset(target, &err)) {
+        QMessageBox::warning(this, tr("Global .gitignore"), err);
+        return;
+    }
+    m_globalGitignoreLabel->setText(tr("core.excludesfile: %1").arg(target));
+    QMessageBox::information(this, tr("Global .gitignore"),
+                             tr("Applied preset (macOS .DS_Store, Windows Thumbs.db, Linux *~, editor swap files) to:\n%1\n\nand set git config --global core.excludesfile.").arg(target));
+}
+
 void SettingsDialog::clearRecentHistory()
 {
     if (QMessageBox::question(this, tr("Clear Recent History"),
@@ -217,6 +266,14 @@ void SettingsDialog::save()
     kb.prevGroup = m_keyPrevGroup->keySequence();
     kb.nextGroup = m_keyNextGroup->keySequence();
     m_settings->setNavigationKeybindings(kb);
+
+    if (m_skipConfigEdit && m_skipConfigDirty && !m_workspaceRoot.trimmed().isEmpty()) {
+        QString err;
+        if (!GitConfigManager::writeWorkspaceCleanConfigText(m_workspaceRoot, m_skipConfigEdit->toPlainText(), &err)) {
+            QMessageBox::warning(this, tr("Skip Config Error"), err);
+            return;
+        }
+    }
 
     accept();
 }

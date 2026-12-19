@@ -1,6 +1,8 @@
 #include "MainWindow.h"
 #include "BackupCenterDialog.h"
 #include "ConfigViewerDialog.h"
+#include "GitConfigManager.h"
+#include "GitRemoteDialog.h"
 #include "ProjectScanner.h"
 #include "SettingsDialog.h"
 #include "WorkspaceResolver.h"
@@ -24,6 +26,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QMetaObject>
 #include <QPainter>
 #include <QPalette>
@@ -126,6 +129,24 @@ QString vscodeCommand()
     }
 #endif
     return QStringLiteral("code %1");
+}
+
+QString extractRemoteDomain(const QString &remoteUrl)
+{
+    const QString trimmed = remoteUrl.trimmed();
+    if (trimmed.isEmpty()) {
+        return QString();
+    }
+    if (trimmed.contains(QStringLiteral("://"))) {
+        return QUrl(trimmed).host();
+    }
+    const int at = trimmed.indexOf(QLatin1Char('@'));
+    const int colon = trimmed.indexOf(QLatin1Char(':'), at + 1);
+    if (colon != -1) {
+        const int start = (at != -1) ? (at + 1) : 0;
+        return trimmed.mid(start, colon - start);
+    }
+    return QString();
 }
 } // namespace
 
@@ -325,8 +346,8 @@ void MainWindow::buildUi()
     centerLayout->addLayout(filterRow);
 
     m_projectTree = new QTreeWidget(centerPanel);
-    m_projectTree->setColumnCount(5);
-    m_projectTree->setHeaderLabels({tr("Project"), tr("Git Status"), tr("Updated"), tr("Size"), tr("Quick Open")});
+    m_projectTree->setColumnCount(6);
+    m_projectTree->setHeaderLabels({tr("Project"), tr("Git Status"), tr("Remote"), tr("Updated"), tr("Size"), tr("Quick Open")});
     m_projectTree->setRootIsDecorated(false);
     m_projectTree->setItemsExpandable(false);
     m_projectTree->setUniformRowHeights(true);
@@ -345,12 +366,14 @@ void MainWindow::buildUi()
     header->setSectionResizeMode(1, QHeaderView::Interactive);
     header->setSectionResizeMode(2, QHeaderView::Interactive);
     header->setSectionResizeMode(3, QHeaderView::Interactive);
-    header->setSectionResizeMode(4, QHeaderView::Fixed);
-    header->resizeSection(0, 250);
-    header->resizeSection(1, 300);
-    header->resizeSection(2, 130);
-    header->resizeSection(3, 80);
-    header->resizeSection(4, 168);
+    header->setSectionResizeMode(4, QHeaderView::Interactive);
+    header->setSectionResizeMode(5, QHeaderView::Fixed);
+    header->resizeSection(0, 230);
+    header->resizeSection(1, 280);
+    header->resizeSection(2, 120);
+    header->resizeSection(3, 130);
+    header->resizeSection(4, 80);
+    header->resizeSection(5, 168);
 
     connect(m_projectTree, &QTreeWidget::customContextMenuRequested, this, &MainWindow::showProjectContextMenu);
     connect(m_projectTree, &QTreeWidget::itemSelectionChanged, this, [this]() {
@@ -670,7 +693,8 @@ void MainWindow::populateProjectList()
             const bool matches = info.name.toLower().contains(query)
                                  || info.relativePath.toLower().contains(query)
                                  || info.group.toLower().contains(query)
-                                 || info.gitBranch.toLower().contains(query);
+                                 || info.gitBranch.toLower().contains(query)
+                                 || info.gitRemoteUrl.toLower().contains(query);
             if (!matches) {
                 continue;
             }
@@ -692,14 +716,20 @@ void MainWindow::populateProjectList()
         item->setForeground(1, formatGitStatusColor(info, darkMode));
         item->setToolTip(1, formatGitStatusTooltip(info));
 
-        item->setText(2, formatTimestamp(info.lastUpdateTime));
-        item->setData(2, kNumericSortRole, info.lastUpdateTime.isValid() ? info.lastUpdateTime.toSecsSinceEpoch() : 0);
+        const QString remoteDomain = extractRemoteDomain(info.gitRemoteUrl);
+        item->setText(2, remoteDomain);
+        if (!info.gitRemoteUrl.isEmpty()) {
+            item->setToolTip(2, info.gitRemoteUrl);
+        }
 
-        item->setText(3, formatSize(info.sizeBytes));
-        item->setTextAlignment(3, Qt::AlignRight | Qt::AlignVCenter);
-        item->setData(3, kNumericSortRole, info.sizeBytes);
+        item->setText(3, formatTimestamp(info.lastUpdateTime));
+        item->setData(3, kNumericSortRole, info.lastUpdateTime.isValid() ? info.lastUpdateTime.toSecsSinceEpoch() : 0);
 
-        m_projectTree->setItemWidget(item, 4, makeQuickOpenWidget(info));
+        item->setText(4, formatSize(info.sizeBytes));
+        item->setTextAlignment(4, Qt::AlignRight | Qt::AlignVCenter);
+        item->setData(4, kNumericSortRole, info.sizeBytes);
+
+        m_projectTree->setItemWidget(item, 5, makeQuickOpenWidget(info));
     }
 
     m_projectTree->setSortingEnabled(true);
@@ -897,6 +927,67 @@ void MainWindow::openRemoteInBrowser()
     }
 }
 
+void MainWindow::openGitRemoteDialog()
+{
+    ProjectInfo info;
+    if (m_fileMode) {
+        QTreeWidgetItem *cur = m_fileTree ? m_fileTree->currentItem() : nullptr;
+        if (!cur) {
+            return;
+        }
+        const QString rawPath = cur->data(0, kPathDataRole).toString();
+        if (rawPath.isEmpty()) {
+            return;
+        }
+        const QFileInfo fi(rawPath);
+        QDir dir = fi.isDir() ? QDir(fi.absoluteFilePath()) : fi.dir();
+        QString repoPath;
+        while (true) {
+            if (ProjectScanner::isGitRepository(dir.absolutePath())) {
+                repoPath = dir.absolutePath();
+                break;
+            }
+            if (!m_workspaceRoot.isEmpty() && dir.absolutePath() == QDir(m_workspaceRoot).absolutePath()) {
+                break;
+            }
+            if (!dir.cdUp()) {
+                break;
+            }
+        }
+        if (repoPath.isEmpty()) {
+            statusBar()->showMessage(tr("%1 is not inside a Git repository.").arg(fi.fileName()), 3000);
+            return;
+        }
+        if (m_projectsByPath.contains(repoPath)) {
+            info = m_projectsByPath.value(repoPath);
+        } else {
+            info.name = QFileInfo(repoPath).fileName();
+            info.path = repoPath;
+            info.relativePath = m_workspaceRoot.isEmpty()
+                                    ? info.name
+                                    : QDir(m_workspaceRoot).relativeFilePath(repoPath);
+            info.isGitRepo = true;
+            ProjectScanner::populateProjectDetails(info);
+        }
+    } else {
+        const QString path = selectedProjectPath();
+        if (path.isEmpty() || !m_projectsByPath.contains(path)) {
+            return;
+        }
+        info = m_projectsByPath.value(path);
+        if (!info.isGitRepo) {
+            statusBar()->showMessage(tr("%1 is not a Git repository.").arg(info.name), 3000);
+            return;
+        }
+    }
+
+    GitRemoteDialog dialog(m_workspaceRoot, info, this);
+    dialog.exec();
+    if (dialog.hasChanges()) {
+        refresh();
+    }
+}
+
 void MainWindow::copySelectedPath()
 {
     const QStringList paths = selectedProjectPaths();
@@ -928,9 +1019,34 @@ void MainWindow::showProjectContextMenu(const QPoint &pos)
     menu.addAction(tr("Open in File Manager"), this, &MainWindow::openInFileManager);
 
     const ProjectInfo info = m_projectsByPath.value(m_selectedProjectPath);
-    if (!normalizeRemoteWebUrl(info.gitRemoteUrl).isEmpty()) {
+    if (info.isGitRepo) {
         menu.addSeparator();
-        menu.addAction(tr("Open Remote in Browser"), this, &MainWindow::openRemoteInBrowser);
+        menu.addAction(tr("Remote Config && Push... (G)"), this, &MainWindow::openGitRemoteDialog);
+        if (!normalizeRemoteWebUrl(info.gitRemoteUrl).isEmpty()) {
+            menu.addAction(tr("Open Remote in Browser"), this, &MainWindow::openRemoteInBrowser);
+        }
+        QAction *skipRepoAct = menu.addAction(tr("Skip Repo in workspace-clean"));
+        skipRepoAct->setCheckable(true);
+        skipRepoAct->setChecked(GitConfigManager::isRepoSkipped(m_workspaceRoot, info.relativePath, WorkspaceSkipRuleType::SkipRepo));
+        connect(skipRepoAct, &QAction::toggled, this, [this, info](bool checked) {
+            QString err;
+            if (!GitConfigManager::setRepoSkipEntry(m_workspaceRoot, info.relativePath, WorkspaceSkipRuleType::SkipRepo, checked, &err)) {
+                QMessageBox::warning(this, tr("Skip Config Error"), err);
+            } else {
+                statusBar()->showMessage(checked ? tr("Added skip-repo %1").arg(info.relativePath) : tr("Removed skip-repo %1").arg(info.relativePath), 3000);
+            }
+        });
+        QAction *skipBranchAct = menu.addAction(tr("Skip Branch Review in workspace-clean"));
+        skipBranchAct->setCheckable(true);
+        skipBranchAct->setChecked(GitConfigManager::isRepoSkipped(m_workspaceRoot, info.relativePath, WorkspaceSkipRuleType::SkipBranchReview));
+        connect(skipBranchAct, &QAction::toggled, this, [this, info](bool checked) {
+            QString err;
+            if (!GitConfigManager::setRepoSkipEntry(m_workspaceRoot, info.relativePath, WorkspaceSkipRuleType::SkipBranchReview, checked, &err)) {
+                QMessageBox::warning(this, tr("Skip Config Error"), err);
+            } else {
+                statusBar()->showMessage(checked ? tr("Added skip-branch-review %1").arg(info.relativePath) : tr("Removed skip-branch-review %1").arg(info.relativePath), 3000);
+            }
+        });
     }
     menu.addSeparator();
     menu.addAction(tr("Copy Path"), this, &MainWindow::copySelectedPath);
@@ -967,7 +1083,7 @@ void MainWindow::removeRecentProject()
 
 void MainWindow::openSettingsDialog()
 {
-    SettingsDialog dialog(&m_settings, this);
+    SettingsDialog dialog(&m_settings, m_workspaceRoot, this);
     if (dialog.exec() == QDialog::Accepted) {
         m_navKeys = m_settings.navigationKeybindings();
         updateNavHintBar();
@@ -1210,6 +1326,33 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
         return true;
     }
 
+    if ((mods == Qt::ControlModifier || mods == Qt::MetaModifier)
+        && (key == Qt::Key_Up || key == Qt::Key_Down || key == Qt::Key_Left || key == Qt::Key_Right)) {
+        if (!m_groupIndex->hasFocus() && !m_recentList->hasFocus()) {
+            QTreeWidget *activeTree = m_remoteMode ? m_remoteTree : (m_fileMode ? m_fileTree : m_projectTree);
+            if (activeTree) {
+                if (key == Qt::Key_Up || key == Qt::Key_Down) {
+                    const int delta = (key == Qt::Key_Up) ? -1 : 1;
+                    QTreeWidgetItem *cur = activeTree->currentItem();
+                    QTreeWidgetItem *nextItem = !cur
+                                                    ? activeTree->topLevelItem(0)
+                                                    : ((delta < 0) ? activeTree->itemAbove(cur) : activeTree->itemBelow(cur));
+                    if (nextItem) {
+                        activeTree->setCurrentItem(nextItem, 0, QItemSelectionModel::Select);
+                        activeTree->scrollToItem(nextItem);
+                    }
+                } else {
+                    if (QTreeWidgetItem *cur = activeTree->currentItem()) {
+                        activeTree->setCurrentItem(cur, 0, QItemSelectionModel::Select);
+                    } else if (activeTree->topLevelItemCount() > 0) {
+                        activeTree->setCurrentItem(activeTree->topLevelItem(0), 0, QItemSelectionModel::Select);
+                    }
+                }
+                return true;
+            }
+        }
+    }
+
     if (mods != Qt::NoModifier) {
         return QMainWindow::eventFilter(watched, event);
     }
@@ -1240,7 +1383,12 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
             m_remoteModeAction->setChecked(false);
             return true;
         }
-        if (matches(m_navKeys.paneGroups)) {
+        if (key == Qt::Key_G && !m_remoteMode && !m_fileMode) {
+        openGitRemoteDialog();
+        return true;
+    }
+
+    if (matches(m_navKeys.paneGroups)) {
             focusPane(true);
             return true;
         }
@@ -1276,6 +1424,10 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     }
 
     if (m_fileMode) {
+        if (key == Qt::Key_G) {
+            openGitRemoteDialog();
+            return true;
+        }
         if (key == Qt::Key_H) {
             toggleHiddenFiles();
             return true;
@@ -1312,7 +1464,12 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
             m_fileModeAction->setChecked(false);
             return true;
         }
-        if (matches(m_navKeys.paneGroups)) {
+        if (key == Qt::Key_G && !m_remoteMode && !m_fileMode) {
+        openGitRemoteDialog();
+        return true;
+    }
+
+    if (matches(m_navKeys.paneGroups)) {
             focusPane(true);
             return true;
         }
@@ -1388,6 +1545,11 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
             return true;
         }
         return QMainWindow::eventFilter(watched, event);
+    }
+
+    if (key == Qt::Key_G && !m_remoteMode && !m_fileMode) {
+        openGitRemoteDialog();
+        return true;
     }
 
     if (matches(m_navKeys.paneGroups)) {
@@ -1616,7 +1778,7 @@ void MainWindow::updateNavHintBar()
 
     if (m_fileMode) {
         m_navHintLabel->setText(
-            tr("[F/Esc] Project Mode   •   [%1/%2] Move   •   [%3] Expand/Preview   •   [%4/%5] Collapse/Expand   •   [V] CLI   •   [Shift+V] VS Code   •   [H] Hidden: %6   •   [/] Filter")
+            tr("[F/Esc] Project Mode   •   [G] Git Push   •   [%1/%2] Move   •   [%3] Expand/Preview   •   [%4/%5] Collapse/Expand   •   [V] CLI   •   [Shift+V] VS Code   •   [H] Hidden: %6   •   [/] Filter")
                 .arg(keyText(m_navKeys.moveUp),
                      keyText(m_navKeys.moveDown),
                      keyText(m_navKeys.confirm),
@@ -1630,7 +1792,7 @@ void MainWindow::updateNavHintBar()
     const QString activeAction = actionNames.value(m_selectedActionIndex, tr("IDE"));
 
     m_navHintLabel->setText(
-        tr("[F] File Mode   •   [R] Remote   •   [%1/%2] Pane   •   [%3/%4] Move   •   [%5/%6] Action: %7   •   [%8] Open   •   [%9/%10] Group   •   [/] Search")
+        tr("[F] File Mode   •   [R] Remote   •   [G] Git Push   •   [%1/%2] Pane   •   [%3/%4] Move   •   [%5/%6] Action: %7   •   [%8] Open   •   [%9/%10] Group   •   [/] Search")
             .arg(keyText(m_navKeys.paneGroups),
                  keyText(m_navKeys.paneProjects),
                  keyText(m_navKeys.moveUp),

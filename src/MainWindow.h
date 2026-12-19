@@ -66,6 +66,7 @@ private slots:
     void openInOpenCode();
     void openInFileManager();
     void openRemoteInBrowser();
+    void openGitRemoteDialog();
     void copySelectedPath();
 
 private:

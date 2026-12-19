@@ -36,6 +36,8 @@ add_library(kore_core STATIC
     src/RepoBackupManager.cpp
     src/ConfigBackupManager.h
     src/ConfigBackupManager.cpp
+    src/GitConfigManager.h
+    src/GitConfigManager.cpp
 )
 
 target_include_directories(kore_core PUBLIC src)
@@ -55,6 +57,8 @@ add_executable(kore
     src/BackupCenterDialog.cpp
     src/ConfigViewerDialog.h
     src/ConfigViewerDialog.cpp
+    src/GitRemoteDialog.h
+    src/GitRemoteDialog.cpp
     src/resources.qrc
 )
 
