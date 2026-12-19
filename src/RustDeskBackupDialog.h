@@ -24,7 +24,9 @@ public:
 private slots:
     void refreshStatusAndBackups();
     void createBackup();
+    void createPeersBackup();
     void restoreSelectedBackup();
+    void syncSelectedPeers();
     void importAndRestoreBackup();
     void openBackupsFolder();
     void deleteSelectedBackup();
@@ -34,6 +36,8 @@ private:
     void buildUi();
     void updateStatusCard();
     void populateBackupsTable();
+    void performBackup(RustDeskBackupScope scope);
+    void performRestore(const RustDeskBackupEntry &entry, RustDeskBackupScope scope);
 
     RustDeskClientInfo m_clientInfo;
     QList<RustDeskBackupEntry> m_backups;
@@ -49,7 +53,9 @@ private:
     QTextEdit *m_detailsView = nullptr;
 
     QPushButton *m_backupBtn = nullptr;
+    QPushButton *m_backupPeersBtn = nullptr;
     QPushButton *m_restoreBtn = nullptr;
+    QPushButton *m_syncPeersBtn = nullptr;
     QPushButton *m_importBtn = nullptr;
     QPushButton *m_deleteBtn = nullptr;
     QPushButton *m_openFolderBtn = nullptr;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QKeySequence>
 #include <QSettings>
@@ -76,6 +77,12 @@ public:
     // Game-style keyboard navigation bindings.
     NavigationKeybindings navigationKeybindings() const;
     void setNavigationKeybindings(const NavigationKeybindings &bindings);
+
+    // Persists per-window geometry (size, position, maximized state) and layout state.
+    QByteArray windowGeometry(const QString &name) const;
+    void setWindowGeometry(const QString &name, const QByteArray &geometry);
+    QByteArray windowState(const QString &name) const;
+    void setWindowState(const QString &name, const QByteArray &state);
 
 private:
     QSettings m_settings;

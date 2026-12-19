@@ -8,12 +8,14 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
 #include <QFileIconProvider>
 #include <QFont>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
@@ -34,6 +36,7 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyle>
+#include <QStyleHints>
 #include <QStyledItemDelegate>
 #include <QThread>
 #include <QToolBar>
@@ -136,6 +139,23 @@ MainWindow::MainWindow(QWidget *parent)
     qRegisterMetaType<ProjectList>("ProjectList");
     m_navKeys = m_settings.navigationKeybindings();
     buildUi();
+    const QByteArray savedGeometry = m_settings.windowGeometry(QStringLiteral("main"));
+    if (!savedGeometry.isEmpty()) {
+        restoreGeometry(savedGeometry);
+    }
+    const QByteArray savedSplitter = m_settings.windowState(QStringLiteral("mainSplitter"));
+    if (m_mainSplitter && !savedSplitter.isEmpty()) {
+        m_mainSplitter->restoreState(savedSplitter);
+    }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme) {
+        updateActionIcons();
+        populateProjectList();
+        if (m_fileMode) {
+            populateFileTree();
+        }
+    });
+#endif
     refresh();
 }
 
@@ -148,13 +168,24 @@ MainWindow::~MainWindow()
 void MainWindow::changeEvent(QEvent *event)
 {
     QMainWindow::changeEvent(event);
-    if (event->type() == QEvent::PaletteChange) {
+    if (event->type() == QEvent::PaletteChange
+        || event->type() == QEvent::ApplicationPaletteChange
+        || event->type() == QEvent::StyleChange) {
         updateActionIcons();
         populateProjectList();
         if (m_fileMode) {
             populateFileTree();
         }
     }
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    m_settings.setWindowGeometry(QStringLiteral("main"), saveGeometry());
+    if (m_mainSplitter) {
+        m_settings.setWindowState(QStringLiteral("mainSplitter"), m_mainSplitter->saveState());
+    }
+    QMainWindow::closeEvent(event);
 }
 
 void MainWindow::buildUi()
@@ -225,6 +256,7 @@ void MainWindow::buildUi()
 
     // Main horizontal splitter: Left Sidebar | Center List View
     auto *splitter = new QSplitter(Qt::Horizontal, this);
+    m_mainSplitter = splitter;
 
     // Left sidebar: Groups + Recently Opened
     auto *sidebar = new QWidget(splitter);
@@ -648,7 +680,7 @@ void MainWindow::populateProjectList()
 
     const QString query = m_searchEdit ? m_searchEdit->text().trimmed().toLower() : QString();
     const QString statusMode = m_statusFilterCombo ? m_statusFilterCombo->currentData().toString() : QStringLiteral("all");
-    const bool darkMode = palette().color(QPalette::Window).lightness() < 128;
+    const bool darkMode = isDarkMode();
 
     for (const ProjectInfo &info : m_projectsByPath) {
         if (m_activeGroupFilter == QLatin1String("__root__")) {
@@ -777,9 +809,20 @@ QWidget *MainWindow::makeQuickOpenWidget(const ProjectInfo &info)
     return container;
 }
 
+bool MainWindow::isDarkMode() const
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    const Qt::ColorScheme scheme = QGuiApplication::styleHints()->colorScheme();
+    if (scheme != Qt::ColorScheme::Unknown) {
+        return scheme == Qt::ColorScheme::Dark;
+    }
+#endif
+    return palette().color(QPalette::Window).lightness() < 128;
+}
+
 void MainWindow::updateActionIcons()
 {
-    const bool darkMode = palette().color(QPalette::Window).lightness() < 128;
+    const bool darkMode = isDarkMode();
     for (const auto &[button, path] : m_iconButtons) {
         if (button) {
             QString iconPath = path;
@@ -1753,7 +1796,7 @@ QTreeWidgetItem *MainWindow::makeFileTreeItem(const QFileInfo &fi)
                 ProjectScanner::populateProjectDetails(info);
             }
             item->setText(1, formatGitStatusText(info));
-            item->setForeground(1, formatGitStatusColor(info, palette().color(QPalette::Window).lightness() < 128));
+            item->setForeground(1, formatGitStatusColor(info, isDarkMode()));
             item->setToolTip(1, formatGitStatusTooltip(info));
             if (info.sizeBytes > 0) {
                 item->setText(3, formatSize(info.sizeBytes));

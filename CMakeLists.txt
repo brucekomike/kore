@@ -88,6 +88,9 @@ if(APPLE)
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
     )
 elseif(WIN32)
+    set_target_properties(kore PROPERTIES
+        WIN32_EXECUTABLE TRUE
+    )
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/icon.ico")
         target_sources(kore PRIVATE packaging/kore.rc)
     endif()

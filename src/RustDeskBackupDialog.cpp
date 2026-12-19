@@ -87,13 +87,14 @@ void RustDeskBackupDialog::buildUi()
     auto *splitter = new QSplitter(Qt::Vertical, backupsGroup);
 
     m_table = new QTableWidget(splitter);
-    m_table->setColumnCount(5);
-    m_table->setHorizontalHeaderLabels({tr("Date"), tr("Archive / Name"), tr("Peers"), tr("Server"), tr("Size")});
+    m_table->setColumnCount(6);
+    m_table->setHorizontalHeaderLabels({tr("Date"), tr("Archive / Name"), tr("Scope"), tr("Peers"), tr("Server"), tr("Size")});
     m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -112,13 +113,26 @@ void RustDeskBackupDialog::buildUi()
 
     // 3. Actions toolbar
     auto *actionRow = new QHBoxLayout;
-    m_backupBtn = new QPushButton(tr("Backup Now..."), this);
+    m_backupBtn = new QPushButton(tr("Backup Full..."), this);
     m_backupBtn->setStyleSheet(QStringLiteral("font-weight: bold;"));
+    m_backupBtn->setToolTip(tr("Save a full backup including server config, machine ID, and peers"));
     connect(m_backupBtn, &QPushButton::clicked, this, &RustDeskBackupDialog::createBackup);
     actionRow->addWidget(m_backupBtn);
 
-    m_restoreBtn = new QPushButton(tr("Restore Selected"), this);
+    m_backupPeersBtn = new QPushButton(tr("Backup Peers..."), this);
+    m_backupPeersBtn->setToolTip(tr("Save only peers and address book (safe to sync across machines/OS)"));
+    connect(m_backupPeersBtn, &QPushButton::clicked, this, &RustDeskBackupDialog::createPeersBackup);
+    actionRow->addWidget(m_backupPeersBtn);
+
+    m_syncPeersBtn = new QPushButton(tr("Sync Peers"), this);
+    m_syncPeersBtn->setEnabled(false);
+    m_syncPeersBtn->setToolTip(tr("Merge peers & address book without overwriting machine ID or local settings"));
+    connect(m_syncPeersBtn, &QPushButton::clicked, this, &RustDeskBackupDialog::syncSelectedPeers);
+    actionRow->addWidget(m_syncPeersBtn);
+
+    m_restoreBtn = new QPushButton(tr("Restore Full"), this);
     m_restoreBtn->setEnabled(false);
+    m_restoreBtn->setToolTip(tr("Replace active RustDesk config including machine ID"));
     connect(m_restoreBtn, &QPushButton::clicked, this, &RustDeskBackupDialog::restoreSelectedBackup);
     actionRow->addWidget(m_restoreBtn);
 
@@ -160,10 +174,12 @@ void RustDeskBackupDialog::updateStatusCard()
         m_peersLabel->setText(QString());
         m_warningBanner->hide();
         m_backupBtn->setEnabled(false);
+        m_backupPeersBtn->setEnabled(false);
         return;
     }
 
     m_backupBtn->setEnabled(true);
+    m_backupPeersBtn->setEnabled(true);
     m_statusText->setText(tr("RustDesk client detected"));
     m_configPathLabel->setText(tr("Location: %1").arg(m_clientInfo.configDir));
 
@@ -192,6 +208,9 @@ void RustDeskBackupDialog::populateBackupsTable()
         auto *nameItem = new QTableWidgetItem(entry.fileName);
         nameItem->setToolTip(entry.filePath);
 
+        auto *scopeItem = new QTableWidgetItem(entry.scope == QStringLiteral("peers") ? tr("Peers Only") : tr("Full"));
+        scopeItem->setTextAlignment(Qt::AlignCenter);
+
         auto *peersItem = new QTableWidgetItem(entry.isValid ? QString::number(entry.peerCount) : tr("?"));
         peersItem->setTextAlignment(Qt::AlignCenter);
 
@@ -203,9 +222,10 @@ void RustDeskBackupDialog::populateBackupsTable()
 
         m_table->setItem(i, 0, dateItem);
         m_table->setItem(i, 1, nameItem);
-        m_table->setItem(i, 2, peersItem);
-        m_table->setItem(i, 3, serverItem);
-        m_table->setItem(i, 4, sizeItem);
+        m_table->setItem(i, 2, scopeItem);
+        m_table->setItem(i, 3, peersItem);
+        m_table->setItem(i, 4, serverItem);
+        m_table->setItem(i, 5, sizeItem);
     }
 
     onSelectionChanged();
@@ -215,8 +235,10 @@ void RustDeskBackupDialog::onSelectionChanged()
 {
     const int row = m_table->currentRow();
     const bool hasSelection = (row >= 0 && row < m_backups.size());
+    const bool isFull = hasSelection && (m_backups.at(row).scope != QStringLiteral("peers"));
 
-    m_restoreBtn->setEnabled(hasSelection);
+    m_syncPeersBtn->setEnabled(hasSelection);
+    m_restoreBtn->setEnabled(isFull);
     m_deleteBtn->setEnabled(hasSelection);
 
     if (!hasSelection) {
@@ -226,9 +248,10 @@ void RustDeskBackupDialog::onSelectionChanged()
 
     const RustDeskBackupEntry &entry = m_backups.at(row);
     QString text;
-    text += tr("File: %1\nPath: %2\nCreated: %3\nSize: %4\nPlatform: %5\n")
+    text += tr("File: %1\nPath: %2\nScope: %3\nCreated: %4\nSize: %5\nPlatform: %6\n")
             .arg(entry.fileName)
             .arg(entry.filePath)
+            .arg(entry.scope == QStringLiteral("peers") ? tr("Peers Only") : tr("Full"))
             .arg(entry.created.toString())
             .arg(RustDeskBackupManager::formatSize(entry.sizeBytes))
             .arg(entry.platform.isEmpty() ? tr("Unknown") : entry.platform);
@@ -246,10 +269,21 @@ void RustDeskBackupDialog::onSelectionChanged()
 
 void RustDeskBackupDialog::createBackup()
 {
+    performBackup(RustDeskBackupScope::Full);
+}
+
+void RustDeskBackupDialog::createPeersBackup()
+{
+    performBackup(RustDeskBackupScope::PeersOnly);
+}
+
+void RustDeskBackupDialog::performBackup(RustDeskBackupScope scope)
+{
+    const bool peersOnly = (scope == RustDeskBackupScope::PeersOnly);
     bool ok = false;
     const QString desc = QInputDialog::getText(
         this,
-        tr("Create RustDesk Backup"),
+        peersOnly ? tr("Create RustDesk Peers Backup") : tr("Create Full RustDesk Backup"),
         tr("Backup note or description (optional):"),
         QLineEdit::Normal,
         QString(),
@@ -260,11 +294,12 @@ void RustDeskBackupDialog::createBackup()
     }
 
     const QString timestamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss"));
+    const QString prefix = peersOnly ? QStringLiteral("rustdesk-peers") : QStringLiteral("rustdesk-backup");
     const QString destArchive = RustDeskBackupManager::defaultBackupsDir() +
-                               QStringLiteral("/rustdesk-backup-%1.tar.gz").arg(timestamp);
+                               QStringLiteral("/%1-%2.tar.gz").arg(prefix, timestamp);
 
     QString errorMessage;
-    if (!RustDeskBackupManager::createBackup(m_clientInfo.configDir, destArchive, &errorMessage, desc)) {
+    if (!RustDeskBackupManager::createBackup(m_clientInfo.configDir, destArchive, &errorMessage, desc, scope)) {
         QMessageBox::critical(this, tr("Backup Failed"), errorMessage);
         return;
     }
@@ -272,7 +307,8 @@ void RustDeskBackupDialog::createBackup()
     QMessageBox::information(
         this,
         tr("Backup Succeeded"),
-        tr("Successfully saved RustDesk backup to:\n%1").arg(destArchive));
+        tr("Successfully saved %1 to:\n%2")
+            .arg(peersOnly ? tr("RustDesk peers backup") : tr("full RustDesk backup"), destArchive));
 
     populateBackupsTable();
 }
@@ -283,8 +319,21 @@ void RustDeskBackupDialog::restoreSelectedBackup()
     if (row < 0 || row >= m_backups.size()) {
         return;
     }
+    performRestore(m_backups.at(row), RustDeskBackupScope::Full);
+}
 
-    const RustDeskBackupEntry &entry = m_backups.at(row);
+void RustDeskBackupDialog::syncSelectedPeers()
+{
+    const int row = m_table->currentRow();
+    if (row < 0 || row >= m_backups.size()) {
+        return;
+    }
+    performRestore(m_backups.at(row), RustDeskBackupScope::PeersOnly);
+}
+
+void RustDeskBackupDialog::performRestore(const RustDeskBackupEntry &entry, RustDeskBackupScope scope)
+{
+    const bool peersOnly = (scope == RustDeskBackupScope::PeersOnly) || (entry.scope == QStringLiteral("peers"));
 
     // Check if RustDesk is running
     qint64 pid = 0;
@@ -293,8 +342,8 @@ void RustDeskBackupDialog::restoreSelectedBackup()
             this,
             tr("RustDesk Is Running"),
             tr("RustDesk process is currently running (PID %1).\n\n"
-               "Restoring now may cause configuration conflicts or files being overwritten on RustDesk exit.\n\n"
-               "Do you still want to proceed with the restore?").arg(pid),
+               "Applying changes now may cause conflicts or files being overwritten on RustDesk exit.\n\n"
+               "Do you still want to proceed?").arg(pid),
             QMessageBox::Yes | QMessageBox::No,
             QMessageBox::No);
 
@@ -303,12 +352,20 @@ void RustDeskBackupDialog::restoreSelectedBackup()
         }
     }
 
+    const QString title = peersOnly ? tr("Confirm Peer Sync") : tr("Confirm Full Restore");
+    const QString body = peersOnly
+        ? tr("Sync peers and address book from '%1'?\n\n"
+             "Only peer files (peers/*.toml, peers.toml, RustDesk_ab) will be merged. "
+             "Your machine ID, server settings, and OS-specific configs will NOT be touched.\n"
+             "A safety rollback snapshot will be created automatically.").arg(entry.fileName)
+        : tr("Are you sure you want to fully restore '%1'?\n\n"
+             "Your active client configuration (including machine ID and server settings) will be replaced. "
+             "A safety rollback snapshot of your current settings will be created automatically.").arg(entry.fileName);
+
     const auto confirm = QMessageBox::question(
         this,
-        tr("Confirm Restore"),
-        tr("Are you sure you want to restore '%1'?\n\n"
-           "Your active client configuration will be replaced with this backup. "
-           "A safety rollback snapshot of your current settings will be created automatically.").arg(entry.fileName),
+        title,
+        body,
         QMessageBox::Yes | QMessageBox::No,
         QMessageBox::No);
 
@@ -317,15 +374,17 @@ void RustDeskBackupDialog::restoreSelectedBackup()
     }
 
     QString errorMessage;
-    if (!RustDeskBackupManager::restoreBackup(entry.filePath, m_clientInfo.configDir, true, &errorMessage)) {
-        QMessageBox::critical(this, tr("Restore Failed"), errorMessage);
+    if (!RustDeskBackupManager::restoreBackup(entry.filePath, m_clientInfo.configDir, true, &errorMessage, scope)) {
+        QMessageBox::critical(this, peersOnly ? tr("Peer Sync Failed") : tr("Restore Failed"), errorMessage);
         return;
     }
 
     QMessageBox::information(
         this,
-        tr("Restore Complete"),
-        tr("RustDesk client configuration restored successfully from:\n%1").arg(entry.fileName));
+        peersOnly ? tr("Peer Sync Complete") : tr("Restore Complete"),
+        peersOnly
+            ? tr("RustDesk peers synced successfully from:\n%1").arg(entry.fileName)
+            : tr("RustDesk client configuration restored successfully from:\n%1").arg(entry.fileName));
 
     refreshStatusAndBackups();
 }
@@ -352,21 +411,43 @@ void RustDeskBackupDialog::importAndRestoreBackup()
 
     const int peerCount = manifest[QStringLiteral("peer_count")].toInt();
     const QString server = manifest[QStringLiteral("rendezvous_server")].toString();
+    const QString archiveScope = manifest[QStringLiteral("scope")].toString(QStringLiteral("full"));
 
-    const auto reply = QMessageBox::question(
-        this,
-        tr("Import Backup"),
-        tr("Backup details:\n"
-           "• Peers: %1\n"
-           "• Server: %2\n\n"
-           "Restore this backup now?").arg(peerCount).arg(server.isEmpty() ? tr("Official") : server),
-        QMessageBox::Yes | QMessageBox::No);
+    RustDeskBackupScope selectedScope = RustDeskBackupScope::PeersOnly;
+    if (archiveScope == QStringLiteral("peers")) {
+        const auto reply = QMessageBox::question(
+            this,
+            tr("Import Peers Backup"),
+            tr("Peers-only archive:\n"
+               "• Peers: %1\n\n"
+               "Sync peers into this machine without overwriting your machine ID or local settings?").arg(peerCount),
+            QMessageBox::Yes | QMessageBox::No);
+        if (reply != QMessageBox::Yes) {
+            return;
+        }
+    } else {
+        QMessageBox box(this);
+        box.setWindowTitle(tr("Import Backup"));
+        box.setText(tr("Full backup archive:\n"
+                       "• Peers: %1\n"
+                       "• Server: %2\n\n"
+                       "How would you like to apply it?").arg(peerCount).arg(server.isEmpty() ? tr("Official") : server));
+        auto *syncBtn = box.addButton(tr("Sync Peers Only"), QMessageBox::AcceptRole);
+        auto *fullBtn = box.addButton(tr("Restore Full Config"), QMessageBox::DestructiveRole);
+        box.addButton(QMessageBox::Cancel);
+        box.setDefaultButton(syncBtn);
+        box.exec();
 
-    if (reply != QMessageBox::Yes) {
-        return;
+        if (box.clickedButton() == syncBtn) {
+            selectedScope = RustDeskBackupScope::PeersOnly;
+        } else if (box.clickedButton() == fullBtn) {
+            selectedScope = RustDeskBackupScope::Full;
+        } else {
+            return;
+        }
     }
 
-    if (!RustDeskBackupManager::restoreBackup(archivePath, m_clientInfo.configDir, true, &err)) {
+    if (!RustDeskBackupManager::restoreBackup(archivePath, m_clientInfo.configDir, true, &err, selectedScope)) {
         QMessageBox::critical(this, tr("Restore Failed"), err);
         return;
     }
@@ -378,7 +459,12 @@ void RustDeskBackupDialog::importAndRestoreBackup()
         QFile::copy(archivePath, localCopy);
     }
 
-    QMessageBox::information(this, tr("Restore Complete"), tr("Backup imported and restored successfully."));
+    QMessageBox::information(
+        this,
+        selectedScope == RustDeskBackupScope::PeersOnly ? tr("Peer Sync Complete") : tr("Restore Complete"),
+        selectedScope == RustDeskBackupScope::PeersOnly
+            ? tr("Peers imported and synced successfully (machine ID preserved).")
+            : tr("Full backup imported and restored successfully."));
     refreshStatusAndBackups();
 }
 

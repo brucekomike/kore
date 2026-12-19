@@ -20,6 +20,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
+class QSplitter;
 class QStackedWidget;
 class QToolButton;
 class QTreeWidget;
@@ -40,6 +41,7 @@ public:
 
 protected:
     void changeEvent(QEvent *event) override;
+    void closeEvent(QCloseEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private slots:
@@ -82,6 +84,7 @@ private:
     QString selectedProjectPath() const;
     QStringList selectedProjectPaths() const;
     void openProjectWithCommand(const QString &path, const QString &commandTemplate);
+    bool isDarkMode() const;
     void updateActionIcons();
     void updateSelectedActionHighlight();
     void updateNavHintBar();
@@ -109,6 +112,7 @@ private:
     QLineEdit *m_searchEdit = nullptr;
     QComboBox *m_statusFilterCombo = nullptr;
     QStackedWidget *m_centerStack = nullptr;
+    QSplitter *m_mainSplitter = nullptr;
     QTreeWidget *m_projectTree = nullptr;
     QTreeWidget *m_fileTree = nullptr;
     QTreeWidget *m_remoteTree = nullptr;

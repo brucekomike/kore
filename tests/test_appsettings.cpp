@@ -17,6 +17,7 @@ private slots:
     void persistsWorkspaceOverride();
     void recordsRecentProjectsMostRecentFirst();
     void tracksLastOpenTimePerProject();
+    void persistsWindowGeometryAndState();
 
 private:
     QTemporaryDir m_settingsDir;
@@ -79,6 +80,20 @@ void TestAppSettings::tracksLastOpenTimePerProject()
 
     settings.recordOpened(QStringLiteral("/tmp/project-c"));
     QVERIFY(settings.lastOpenTime(QStringLiteral("/tmp/project-c")).isValid());
+}
+
+void TestAppSettings::persistsWindowGeometryAndState()
+{
+    AppSettings settings;
+    const QByteArray geom("mock_geometry_bytes");
+    const QByteArray state("mock_splitter_state");
+    settings.setWindowGeometry(QStringLiteral("main"), geom);
+    settings.setWindowState(QStringLiteral("mainSplitter"), state);
+
+    QCOMPARE(settings.windowGeometry(QStringLiteral("main")), geom);
+    QCOMPARE(settings.windowState(QStringLiteral("mainSplitter")), state);
+    QVERIFY(settings.windowGeometry(QStringLiteral("nonexistent")).isEmpty());
+    QVERIFY(settings.windowState(QStringLiteral("nonexistent")).isEmpty());
 }
 
 QTEST_APPLESS_MAIN(TestAppSettings)

@@ -3,6 +3,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTest>
@@ -19,6 +21,8 @@ private slots:
     void inspectsConfigMetadata();
     void createsValidBackupArchive();
     void restoresBackupCleanly();
+    void createsPeersOnlyBackupArchive();
+    void syncsPeersWithoutOverwritingIdentity();
     void handlesMissingSourceGracefully();
     void listsAndParsesBackups();
     void inspectsLiveClientIfPresent();
@@ -158,6 +162,67 @@ void TestRustDeskBackup::restoresBackupCleanly()
     QVERIFY(content.contains(QStringLiteral("Office Mac")));
 }
 
+void TestRustDeskBackup::createsPeersOnlyBackupArchive()
+{
+    const QString mockDir = m_workDir.filePath(QStringLiteral("mock_rustdesk"));
+    const QString archivePath = m_workDir.filePath(QStringLiteral("backups/peers_test.tar.gz"));
+
+    QString errorMsg;
+    bool ok = RustDeskBackupManager::createBackup(
+        mockDir, archivePath, &errorMsg, QStringLiteral("Peers only"), RustDeskBackupScope::PeersOnly);
+    QVERIFY2(ok, qPrintable(errorMsg));
+    QVERIFY(QFile::exists(archivePath));
+
+    QJsonObject manifest;
+    ok = RustDeskBackupManager::readManifest(archivePath, manifest, &errorMsg);
+    QVERIFY2(ok, qPrintable(errorMsg));
+    QCOMPARE(manifest[QStringLiteral("scope")].toString(), QStringLiteral("peers"));
+    QCOMPARE(manifest[QStringLiteral("peer_count")].toInt(), 2);
+
+    const QString files = QString::fromUtf8(QJsonDocument(manifest[QStringLiteral("files")].toArray()).toJson());
+    QVERIFY(files.contains(QStringLiteral("peers/1001.toml")));
+    QVERIFY(files.contains(QStringLiteral("RustDesk_ab")));
+    QVERIFY(!files.contains(QStringLiteral("RustDesk.toml")));
+    QVERIFY(!files.contains(QStringLiteral("RustDesk2.toml")));
+}
+
+void TestRustDeskBackup::syncsPeersWithoutOverwritingIdentity()
+{
+    const QString targetPath = m_workDir.filePath(QStringLiteral("target_machine"));
+    QDir target(targetPath);
+    target.mkpath(QStringLiteral("peers"));
+
+    // Create target machine identity and an existing local peer
+    QFile targetToml(target.filePath(QStringLiteral("RustDesk.toml")));
+    QVERIFY(targetToml.open(QIODevice::WriteOnly | QIODevice::Text));
+    targetToml.write("enc_id = 'target_unique_id'\n");
+    targetToml.close();
+
+    QFile localPeer(target.filePath(QStringLiteral("peers/9999.toml")));
+    QVERIFY(localPeer.open(QIODevice::WriteOnly | QIODevice::Text));
+    localPeer.write("alias = 'Local Only'\n");
+    localPeer.close();
+
+    // Sync peers from a FULL backup archive — must NOT overwrite RustDesk.toml or remove 9999.toml
+    const QString fullArchive = m_workDir.filePath(QStringLiteral("backups/backup_test.tar.gz"));
+    QString errorMsg;
+    bool ok = RustDeskBackupManager::restoreBackup(
+        fullArchive, targetPath, false, &errorMsg, RustDeskBackupScope::PeersOnly);
+    QVERIFY2(ok, qPrintable(errorMsg));
+
+    QVERIFY(target.exists(QStringLiteral("peers/1001.toml")));
+    QVERIFY(target.exists(QStringLiteral("peers/1002.toml")));
+    QVERIFY(target.exists(QStringLiteral("peers/9999.toml")));
+    QVERIFY(target.exists(QStringLiteral("RustDesk_ab")));
+    QVERIFY(!target.exists(QStringLiteral("RustDesk2.toml")));
+
+    QVERIFY(targetToml.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString idContent = QString::fromUtf8(targetToml.readAll());
+    targetToml.close();
+    QVERIFY(idContent.contains(QStringLiteral("target_unique_id")));
+    QVERIFY(!idContent.contains(QStringLiteral("test_enc_id_12345")));
+}
+
 void TestRustDeskBackup::handlesMissingSourceGracefully()
 {
     QString err;
@@ -172,14 +237,27 @@ void TestRustDeskBackup::listsAndParsesBackups()
 {
     const QString backupsDir = m_workDir.filePath(QStringLiteral("backups"));
     QList<RustDeskBackupEntry> list = RustDeskBackupManager::listBackups(backupsDir);
-    QVERIFY(!list.isEmpty());
+    QVERIFY(list.size() >= 2);
 
-    const RustDeskBackupEntry &first = list.first();
-    QCOMPARE(first.fileName, QStringLiteral("backup_test.tar.gz"));
-    QVERIFY(first.isValid);
-    QCOMPARE(first.peerCount, 2);
-    QCOMPARE(first.description, QStringLiteral("Test backup"));
-    QVERIFY(first.sizeBytes > 0);
+    bool foundFull = false;
+    bool foundPeers = false;
+    for (const RustDeskBackupEntry &entry : list) {
+        if (entry.fileName == QStringLiteral("backup_test.tar.gz")) {
+            foundFull = true;
+            QVERIFY(entry.isValid);
+            QCOMPARE(entry.scope, QStringLiteral("full"));
+            QCOMPARE(entry.peerCount, 2);
+            QCOMPARE(entry.description, QStringLiteral("Test backup"));
+            QVERIFY(entry.sizeBytes > 0);
+        } else if (entry.fileName == QStringLiteral("peers_test.tar.gz")) {
+            foundPeers = true;
+            QVERIFY(entry.isValid);
+            QCOMPARE(entry.scope, QStringLiteral("peers"));
+            QCOMPARE(entry.peerCount, 2);
+        }
+    }
+    QVERIFY(foundFull);
+    QVERIFY(foundPeers);
 }
 
 void TestRustDeskBackup::inspectsLiveClientIfPresent()
