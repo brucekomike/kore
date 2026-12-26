@@ -4,13 +4,58 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
+  validate-version:
+    name: Validate version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify version consistency across CMakeLists.txt, src/main.cpp, packaging/*.iss, and git tag
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake_ver="$(grep -E '^project\(kore VERSION [0-9]+\.[0-9]+\.[0-9]+' CMakeLists.txt | sed -E 's/.*VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+          cpp_ver="$(grep -E 'setApplicationVersion\(QStringLiteral\("[0-9]+\.[0-9]+\.[0-9]+"\)\)' src/main.cpp | sed -E 's/.*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')"
+          installer_ver="$(grep -E '^\s*#define MyAppVersion "[0-9]+\.[0-9]+\.[0-9]+"' packaging/kore-installer.iss | sed -E 's/.*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')"
+          portable_ver="$(grep -E '^\s*#define MyAppVersion "[0-9]+\.[0-9]+\.[0-9]+"' packaging/kore-portable.iss | sed -E 's/.*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')"
+
+          if [[ -z "${cmake_ver}" || -z "${cpp_ver}" || -z "${installer_ver}" || -z "${portable_ver}" ]]; then
+            echo "Error: could not extract version from all files (cmake='${cmake_ver}', cpp='${cpp_ver}', installer='${installer_ver}', portable='${portable_ver}')." >&2
+            exit 1
+          fi
+
+          if [[ "${cmake_ver}" != "${cpp_ver}" || "${cmake_ver}" != "${installer_ver}" || "${cmake_ver}" != "${portable_ver}" ]]; then
+            echo "Error: version mismatch (CMakeLists.txt='${cmake_ver}', src/main.cpp='${cpp_ver}', kore-installer.iss='${installer_ver}', kore-portable.iss='${portable_ver}')." >&2
+            exit 1
+          fi
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tag_name="${GITHUB_REF#refs/tags/}"
+            expected_tag="v${cmake_ver}"
+            if [[ "${tag_name}" != "${expected_tag}" ]]; then
+              echo "Error: git tag (${tag_name}) does not match project version (${expected_tag})." >&2
+              exit 1
+            fi
+          else
+            tag_name="v${cmake_ver}"
+          fi
+
+          echo "version=${cmake_ver}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${tag_name}" >> "${GITHUB_OUTPUT}"
+          echo "OK: version=${cmake_ver}, tag=${tag_name}"
+
   linux:
     name: Linux AppImage
+    needs: validate-version
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +92,7 @@ jobs:
 
   macos:
     name: macOS package
+    needs: validate-version
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +115,10 @@ jobs:
 
   windows:
     name: Windows single exe
+    needs: validate-version
     runs-on: windows-2022
+    env:
+      VERSION: ${{ needs.validate-version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Inno Setup
@@ -109,7 +158,7 @@ jobs:
           if (-not (Test-Path $iscc)) {
             throw "Inno Setup compiler not found: $iscc"
           }
-          & $iscc "/DMyAppVersion=${{ github.ref_name }}" "/DSourceDir=$stagingDir" "/DOutputDir=$outputDir" "packaging\kore-installer.iss"
+          & $iscc "/DMyAppVersion=${env:VERSION}" "/DSourceDir=$stagingDir" "/DOutputDir=$outputDir" "packaging\kore-installer.iss"
           $installerPath = Join-Path $outputDir "kore-windows.exe"
           if (-not (Test-Path $installerPath)) {
             throw "Expected installer was not generated: $installerPath"
@@ -123,7 +172,7 @@ jobs:
           if (-not (Test-Path $iscc)) {
             throw "Inno Setup compiler not found: $iscc"
           }
-          & $iscc "/DMyAppVersion=${{ github.ref_name }}" "/DSourceDir=$stagingDir" "/DOutputDir=$outputDir" "packaging\kore-portable.iss"
+          & $iscc "/DMyAppVersion=${env:VERSION}" "/DSourceDir=$stagingDir" "/DOutputDir=$outputDir" "packaging\kore-portable.iss"
           $portablePath = Join-Path $outputDir "kore-windows-portable.exe"
           if (-not (Test-Path $portablePath)) {
             throw "Expected portable executable was not generated: $portablePath"
@@ -138,16 +187,40 @@ jobs:
   publish:
     name: Publish release
     runs-on: ubuntu-24.04
-    needs: [linux, macos, windows]
+    needs: [validate-version, linux, macos, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.validate-version.outputs.tag }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
           pattern: kore-*
           merge-multiple: true
-      - name: Upload release assets
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          generate_release_notes: true
-          files: dist/*
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          for asset in *; do
+            if [[ -f "${asset}" && "${asset}" != *.sha256 ]]; then
+              sha256sum "${asset}" > "${asset}.sha256"
+            fi
+          done
+          ls -la
+      - name: Publish tagged GitHub Release
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.validate-version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          NOTES="Release \`${RELEASE_TAG}\` from \`${GITHUB_REPOSITORY}@${GITHUB_SHA::7}\`."
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" dist/* --clobber
+          else
+            gh release create "${RELEASE_TAG}" dist/* \
+              --title "kore ${RELEASE_TAG}" \
+              --notes "${NOTES}" \
+              --generate-notes
+          fi
