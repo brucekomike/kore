@@ -83,7 +83,9 @@ SettingsDialog::SettingsDialog(AppSettings *settings, const QString &workspaceRo
 
     auto makeKeyEdit = [this](const QKeySequence &seq) {
         auto *edit = new QKeySequenceEdit(seq, this);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
         edit->setMaximumSequenceLength(1);
+#endif
         return edit;
     };
 

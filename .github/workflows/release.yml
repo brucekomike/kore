@@ -139,10 +139,34 @@ jobs:
         run: |
           $stagingDir = Join-Path $PWD "staging"
           cmake --install build --prefix $stagingDir --config Release
-          $qtBinDir = Join-Path "${env:Qt6_DIR}" "..\..\bin"
-          $windeployqt = Join-Path $qtBinDir "windeployqt.exe"
-          if (-not (Test-Path $windeployqt)) {
-            throw "windeployqt not found: $windeployqt"
+          $windeployqt = $null
+          $candidates = @()
+          if ($env:Qt6_DIR) {
+            $candidates += Join-Path $env:Qt6_DIR "..\..\bin\windeployqt.exe"
+          }
+          if ($env:QT_ROOT_DIR) {
+            $candidates += Join-Path $env:QT_ROOT_DIR "bin\windeployqt.exe"
+          }
+          $cacheFile = Join-Path $PWD "build\CMakeCache.txt"
+          if (Test-Path $cacheFile) {
+            $cacheLine = Select-String -Path $cacheFile -Pattern '^Qt6_DIR:PATH=(.+)$' | Select-Object -First 1
+            if ($cacheLine) {
+              $qtDirFromCache = $cacheLine.Matches[0].Groups[1].Value.Trim()
+              $candidates += Join-Path $qtDirFromCache "..\..\bin\windeployqt.exe"
+            }
+          }
+          foreach ($candidate in $candidates) {
+            if (Test-Path $candidate) {
+              $windeployqt = $candidate
+              break
+            }
+          }
+          if (-not $windeployqt) {
+            $cmd = Get-Command windeployqt.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $windeployqt = $cmd.Source }
+          }
+          if (-not $windeployqt -or -not (Test-Path $windeployqt)) {
+            throw "windeployqt.exe not found (checked Qt6_DIR='$env:Qt6_DIR', QT_ROOT_DIR='$env:QT_ROOT_DIR', CMakeCache.txt, and PATH)"
           }
           $appExe = Join-Path $stagingDir "kore.exe"
           if (-not (Test-Path $appExe)) {
