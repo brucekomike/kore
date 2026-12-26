@@ -51,10 +51,11 @@ The primary goal of `kore` is to simplify the discovery and management of projec
   - `P`: Toggle the Pending Push approval window (`PendingPushDialog`)
 - **Pending Push Approval Window (`P`):**
   - Reads pending push requests from `<workspaceRoot>/.local/pendings/*.json`, verifies live Git state (branch, HEAD commit, remote URL, no embedded credentials), and executes safe non-forced `git push <remote> <branch>:<target_ref>`.
-  - `W` / `S` or `Up` / `Down`: Navigate pending entries
-  - `Enter` / `A`: Approve & Push selected entry
-  - `D` / `Delete` / `Backspace`: Dismiss selected entry without pushing
-  - `G`: Open Git Remote & Push dialog for the selected repository
+  - `W` / `S` or `Up` / `Down`: Navigate pending entries (`Shift` extends multi-selection; `Cmd/Ctrl+A` selects all)
+  - `A` / `D` or `Left` / `Right`: Cycle/toggle active action (`Approve & Push`, `Dismiss`, `Remote Config`, `Refresh`)
+  - `Enter` / `Space`: Execute the toggled action on all selected entries (with confirmation)
+  - `Delete` / `Backspace`: Dismiss selected entry(s) without pushing
+  - `G`: Open Git Remote & Push dialog for the current repository
   - `R` / `F5`: Refresh pending queue
   - `P` / `Esc` / `Ctrl+W`: Close/toggle the Pending Push window
 

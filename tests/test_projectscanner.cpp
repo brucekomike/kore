@@ -15,6 +15,7 @@ private slots:
     void computesDirectorySize();
     void parsesGitStatusPorcelain();
     void respectsMaxScanDepth();
+    void skipsSymlinksToExternalDirectories();
 
 private:
     static void writeFile(const QString &path, const QByteArray &content);
@@ -135,6 +136,34 @@ void TestProjectScanner::respectsMaxScanDepth()
 
     const ProjectList depth4 = ProjectScanner::discoverProjects(workspace.path(), 4);
     QCOMPARE(depth4.size(), 4);
+}
+
+void TestProjectScanner::skipsSymlinksToExternalDirectories()
+{
+    QTemporaryDir workspace;
+    QTemporaryDir external;
+    QVERIFY(workspace.isValid());
+    QVERIFY(external.isValid());
+
+    QDir extDir(external.path());
+    QVERIFY(extDir.mkpath("extRepo/.git"));
+    writeFile(external.path() + "/extRepo/big.bin", QByteArray(10000, 'b'));
+    writeFile(external.path() + "/outside.bin", QByteArray(10000, 'o'));
+
+    QDir wsDir(workspace.path());
+    QVERIFY(wsDir.mkpath("repoA/.git"));
+    writeFile(workspace.path() + "/repoA/small.txt", "hello");
+
+    const bool linkedDir = QFile::link(external.path(), workspace.path() + "/repoA/ext_link");
+    const bool linkedRepo = QFile::link(external.path() + "/extRepo", workspace.path() + "/ext_repo_link");
+    if (!linkedDir || !linkedRepo) {
+        QSKIP("Symlink creation not permitted in this environment");
+    }
+
+    const ProjectList projects = ProjectScanner::scan(workspace.path());
+    QCOMPARE(projects.size(), 1);
+    QCOMPARE(projects.first().name, QStringLiteral("repoA"));
+    QVERIFY(projects.first().sizeBytes < 10000);
 }
 
 QTEST_APPLESS_MAIN(TestProjectScanner)

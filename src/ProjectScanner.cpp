@@ -37,8 +37,11 @@ const QSet<QString> &ignoredDirectoryNames()
 void walkDirectory(const QString &path, qint64 &totalSize, QDateTime &latestModified)
 {
     QDir dir(path);
-    const QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+    const QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System | QDir::NoSymLinks);
     for (const QFileInfo &entry : entries) {
+        if (entry.isSymLink()) {
+            continue;
+        }
         if (entry.isDir()) {
             if (entry.fileName() == QLatin1String(".git")) {
                 continue;
@@ -347,8 +350,11 @@ void ProjectScanner::scanDirectoryRecursive(const QDir &currentDir, const QStrin
     const QString currentPath = currentDir.absolutePath();
     const QString relFromRoot = QDir(workspaceRoot).relativeFilePath(currentPath);
 
-    const QFileInfoList entries = currentDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    const QFileInfoList entries = currentDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
     for (const QFileInfo &entry : entries) {
+        if (entry.isSymLink()) {
+            continue;
+        }
         const QString name = entry.fileName();
         if (name.startsWith(QLatin1Char('.')) || ignoredDirectoryNames().contains(name)) {
             continue;

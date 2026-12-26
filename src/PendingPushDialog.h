@@ -12,7 +12,7 @@ class QPushButton;
 class QTreeWidget;
 QT_END_NAMESPACE
 
-// Popup dialog (opened via 'P' key or toolbar button) to review and approve
+// Popup dialog (toggled via 'P' key or toolbar button) to review and approve
 // pending git pushes stored under <workspaceRoot>/.local/pendings/*.json.
 class PendingPushDialog : public QDialog
 {
@@ -37,12 +37,17 @@ private slots:
 private:
     void buildUi();
     void updateButtons();
-    void moveSelection(int delta);
+    void updateActionHighlight();
+    void updateNavHintBar();
+    void executeSelectedAction();
+    void moveSelection(int delta, bool extendSelection);
     int currentEntryIndex() const;
+    QList<int> selectedEntryIndices() const;
 
     QString m_workspaceRoot;
     QList<PendingPushEntry> m_entries;
     bool m_changed = false;
+    int m_selectedActionIndex = 0; // 0=Approve & Push, 1=Dismiss, 2=Remote Config, 3=Refresh
 
     QLabel *m_summaryLabel = nullptr;
     QLabel *m_navHintLabel = nullptr;
@@ -52,4 +57,5 @@ private:
     QPushButton *m_dismissBtn = nullptr;
     QPushButton *m_remoteBtn = nullptr;
     QPushButton *m_refreshBtn = nullptr;
+    QList<QPushButton *> m_actionButtons;
 };

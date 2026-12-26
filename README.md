@@ -24,7 +24,8 @@ custom folder of your choosing).
 - **Keyboard Navigation & Pending Push Queue (`P`)**: Full keyboard navigation
   (`Q`/`E` panes, `W`/`S` move, `A`/`D` actions, `Space`/`Enter` open, `/` search,
   `F` File Mode, `R` Remote Mode, `G` Git Remote & Push, `P` toggle Pending Push
-  approval window for `<workspace>/.local/pendings/*.json`).
+  approval window with multi-select and `Left`/`Right` (`A`/`D`) action toggle
+  for `<workspace>/.local/pendings/*.json`).
 - **RustDesk Client Backup & Migration**: Inspects active RustDesk client
   configurations (server addresses, active peers, address book data), creates
   portable timestamped `.tar.gz` backup bundles with structured manifests,
