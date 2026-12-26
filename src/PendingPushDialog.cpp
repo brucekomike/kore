@@ -120,8 +120,9 @@ void PendingPushDialog::buildUi()
     layout->addLayout(btnRow);
 
     m_navHintLabel = new QLabel(this);
-    m_navHintLabel->setWordWrap(true);
-    m_navHintLabel->setStyleSheet(QStringLiteral("color: gray; font-size: 11px; padding-top: 2px;"));
+    m_navHintLabel->setWordWrap(false);
+    m_navHintLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_navHintLabel->setStyleSheet(QStringLiteral("color: gray; font-size: 11px; padding-top: 4px;"));
     layout->addWidget(m_navHintLabel);
     updateActionHighlight();
 }
@@ -350,7 +351,8 @@ void PendingPushDialog::updateNavHintBar()
     };
     const QString activeAction = actionNames.value(m_selectedActionIndex, tr("Approve & Push"));
     m_navHintLabel->setText(
-        tr("[W/S or Up/Down] Move (Shift: Multi)   •   [A/D or Left/Right] Action: %1   •   [Enter/Space] Execute   •   [Cmd/Ctrl+A] Select All   •   [Del] Dismiss   •   [G] Remote   •   [R] Refresh   •   [P/Esc] Close")
+        tr("[W/S or Up/Down] Move (Shift: Multi)   •   [Cmd/Ctrl+A] Select All   •   [A/D or Left/Right] Action: %1   •   [Enter/Space] Execute\n"
+           "[Del] Dismiss   •   [G] Remote Config   •   [R] Refresh   •   [P/Esc] Close")
             .arg(activeAction));
 }
 

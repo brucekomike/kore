@@ -476,6 +476,8 @@ void MainWindow::buildUi()
     centerLayout->addWidget(m_centerStack, 1);
 
     m_navHintLabel = new QLabel(centerPanel);
+    m_navHintLabel->setWordWrap(false);
+    m_navHintLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_navHintLabel->setStyleSheet(QStringLiteral(
         "QLabel { font-size: 11px; padding: 2px 4px; }"));
     centerLayout->addWidget(m_navHintLabel, 0);
@@ -1795,7 +1797,8 @@ void MainWindow::updateNavHintBar()
 
     if (m_remoteMode) {
         m_navHintLabel->setText(
-            tr("[R/Esc] Project Mode   •   %1   •   [%2/%3] Pane   •   [%4/%5] Move   •   [%6] Connect SSH   •   [%7/%8] Group   •   [/] Search")
+            tr("[R/Esc] Project Mode   •   %1   •   [/] Search\n"
+               "[%2/%3] Pane   •   [%4/%5] Move   •   [%6] Connect SSH   •   [%7/%8] Group")
                 .arg(pendingHint,
                      keyText(m_navKeys.paneGroups),
                      keyText(m_navKeys.paneProjects),
@@ -1809,7 +1812,8 @@ void MainWindow::updateNavHintBar()
 
     if (m_fileMode) {
         m_navHintLabel->setText(
-            tr("[F/Esc] Project Mode   •   [G] Git Push   •   %1   •   [%2/%3] Move   •   [%4] Expand/Preview   •   [%5/%6] Collapse/Expand   •   [V] CLI   •   [Shift+V] VS Code   •   [H] Hidden: %7   •   [/] Filter")
+            tr("[F/Esc] Project Mode   •   [G] Git Push   •   %1   •   [H] Hidden: %7   •   [/] Filter\n"
+               "[%2/%3] Move   •   [%4] Expand/Preview   •   [%5/%6] Collapse/Expand   •   [V] CLI   •   [Shift+V] VS Code")
                 .arg(pendingHint,
                      keyText(m_navKeys.moveUp),
                      keyText(m_navKeys.moveDown),
@@ -1824,7 +1828,8 @@ void MainWindow::updateNavHintBar()
     const QString activeAction = actionNames.value(m_selectedActionIndex, tr("IDE"));
 
     m_navHintLabel->setText(
-        tr("[F] File Mode   •   [R] Remote   •   [G] Git Push   •   %1   •   [%2/%3] Pane   •   [%4/%5] Move   •   [%6/%7] Action: %8   •   [%9] Open   •   [%10/%11] Group   •   [/] Search")
+        tr("[F] File Mode   •   [R] Remote   •   [G] Git Push   •   %1   •   [/] Search\n"
+           "[%2/%3] Pane   •   [%4/%5] Move   •   [%6/%7] Action: %8   •   [%9] Open   •   [%10/%11] Group")
             .arg(pendingHint,
                  keyText(m_navKeys.paneGroups),
                  keyText(m_navKeys.paneProjects),
