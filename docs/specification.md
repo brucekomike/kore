@@ -36,6 +36,28 @@ The primary goal of `kore` is to simplify the discovery and management of projec
 - **Recent Projects:** Automatically tracks and displays a list of recently opened projects.
 - **Persistent Settings:** All configurations (workspace path, command templates, etc.) are stored using the platform's native storage mechanisms.
 
+### 3.5 Keyboard Navigation & Modes
+`kore` supports full keyboard-driven navigation across all views, with customizable game-style bindings in **Settings** (`NavigationKeybindings`):
+- **Global / Main Window:**
+  - `Q` / `E`: Focus Groups sidebar / Center list pane
+  - `W` / `S` (or `Up` / `Down`): Move selection up/down
+  - `A` / `D` (or `Left` / `Right`): Cycle quick-open action (`IDE`, `CLI`, `Agent`, `Files`) in Project Mode, or collapse/expand in File Mode
+  - `Space` / `Enter`: Execute selected action (or preview file / connect SSH)
+  - `PageUp` / `PageDown`: Step through groups
+  - `/`: Focus search/filter input (`Esc` clears or returns focus to list)
+  - `F`: Toggle File Mode (`Esc` exits)
+  - `R`: Toggle Remote SSH Mode (`Esc` exits)
+  - `G`: Open Git Remote & Push dialog for the selected repository
+  - `P`: Toggle the Pending Push approval window (`PendingPushDialog`)
+- **Pending Push Approval Window (`P`):**
+  - Reads pending push requests from `<workspaceRoot>/.local/pendings/*.json`, verifies live Git state (branch, HEAD commit, remote URL, no embedded credentials), and executes safe non-forced `git push <remote> <branch>:<target_ref>`.
+  - `W` / `S` or `Up` / `Down`: Navigate pending entries
+  - `Enter` / `A`: Approve & Push selected entry
+  - `D` / `Delete` / `Backspace`: Dismiss selected entry without pushing
+  - `G`: Open Git Remote & Push dialog for the selected repository
+  - `R` / `F5`: Refresh pending queue
+  - `P` / `Esc` / `Ctrl+W`: Close/toggle the Pending Push window
+
 ## 4. Technical Specification
 
 ### 4.1 Technology Stack

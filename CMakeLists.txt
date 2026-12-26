@@ -38,6 +38,8 @@ add_library(kore_core STATIC
     src/ConfigBackupManager.cpp
     src/GitConfigManager.h
     src/GitConfigManager.cpp
+    src/PendingPushManager.h
+    src/PendingPushManager.cpp
 )
 
 target_include_directories(kore_core PUBLIC src)
@@ -59,6 +61,8 @@ add_executable(kore
     src/ConfigViewerDialog.cpp
     src/GitRemoteDialog.h
     src/GitRemoteDialog.cpp
+    src/PendingPushDialog.h
+    src/PendingPushDialog.cpp
     src/resources.qrc
 )
 

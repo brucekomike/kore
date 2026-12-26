@@ -52,3 +52,9 @@ A modal dialog used to allow users to customize the application's behavior, incl
 
 ### 4.2 `RepoBackupDialog`
 A dialog interface used to facilitate manual repository backup tasks.
+
+### 4.3 `GitRemoteDialog`
+A modal dialog (opened via `G`) for inspecting/editing repository remotes, toggling `.config/.workspace-clean.conf` skip rules, and running safe non-forced `git fetch` / `git push`.
+
+### 4.4 `PendingPushManager` & `PendingPushDialog`
+`PendingPushManager` (in `kore_core`) reads `<workspaceRoot>/.local/pendings/*.json`, validates live Git state (branch/HEAD staleness, configured remote, credential-free URLs), executes safe `git push <remote> <branch>:<target_ref>`, and removes entries on push or dismiss. `PendingPushDialog` (toggled via `P`) provides full keyboard-navigable review, approval, and dismissal.

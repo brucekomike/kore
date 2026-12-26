@@ -3,6 +3,8 @@
 #include "ConfigViewerDialog.h"
 #include "GitConfigManager.h"
 #include "GitRemoteDialog.h"
+#include "PendingPushDialog.h"
+#include "PendingPushManager.h"
 #include "ProjectScanner.h"
 #include "SettingsDialog.h"
 #include "WorkspaceResolver.h"
@@ -234,6 +236,10 @@ void MainWindow::buildUi()
     m_remoteModeAction->setCheckable(true);
     m_remoteModeAction->setToolTip(tr("Browse SSH hosts grouped by ~/.ssh/config.d/* (R)"));
     connect(m_remoteModeAction, &QAction::toggled, this, &MainWindow::toggleRemoteMode);
+
+    m_pendingAction = toolBar->addAction(tr("Pending (P)"));
+    m_pendingAction->setToolTip(tr("Review and approve pending pushes in .local/pendings/ (P)"));
+    connect(m_pendingAction, &QAction::triggered, this, &MainWindow::openPendingPushDialog);
 
     QAction *settingsAction = toolBar->addAction(tr("Settings"));
 #if defined(Q_OS_MACOS)
@@ -508,6 +514,7 @@ void MainWindow::refresh()
     const QString root = WorkspaceResolver::resolve(m_settings.workspaceOverride());
     const int depth = m_settings.scanDepth();
     m_workspaceRoot = root;
+    updatePendingAction();
     m_statusLabel->setText(tr("Discovering repos (depth %1) in %2...").arg(depth).arg(root));
 
     QThread *worker = QThread::create([this, gen, root, depth]() {
@@ -988,6 +995,29 @@ void MainWindow::openGitRemoteDialog()
     }
 }
 
+void MainWindow::openPendingPushDialog()
+{
+    if (m_workspaceRoot.isEmpty()) {
+        return;
+    }
+    PendingPushDialog dialog(m_workspaceRoot, this);
+    dialog.exec();
+    updatePendingAction();
+    updateNavHintBar();
+    if (dialog.hasChanges()) {
+        refresh();
+    }
+}
+
+void MainWindow::updatePendingAction()
+{
+    if (!m_pendingAction) {
+        return;
+    }
+    const int count = PendingPushManager::countPendings(m_workspaceRoot);
+    m_pendingAction->setText(count > 0 ? tr("Pending (P) [%1]").arg(count) : tr("Pending (P)"));
+}
+
 void MainWindow::copySelectedPath()
 {
     const QStringList paths = selectedProjectPaths();
@@ -1378,15 +1408,16 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
         return true;
     }
 
+    if (key == Qt::Key_P) {
+        openPendingPushDialog();
+        return true;
+    }
+
     if (m_remoteMode) {
         if (key == Qt::Key_Escape) {
             m_remoteModeAction->setChecked(false);
             return true;
         }
-        if (key == Qt::Key_G && !m_remoteMode && !m_fileMode) {
-        openGitRemoteDialog();
-        return true;
-    }
 
     if (matches(m_navKeys.paneGroups)) {
             focusPane(true);
@@ -1464,10 +1495,6 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
             m_fileModeAction->setChecked(false);
             return true;
         }
-        if (key == Qt::Key_G && !m_remoteMode && !m_fileMode) {
-        openGitRemoteDialog();
-        return true;
-    }
 
     if (matches(m_navKeys.paneGroups)) {
             focusPane(true);
@@ -1763,10 +1790,14 @@ void MainWindow::updateNavHintBar()
         return seq.toString(QKeySequence::NativeText);
     };
 
+    const int pendingCount = PendingPushManager::countPendings(m_workspaceRoot);
+    const QString pendingHint = pendingCount > 0 ? tr("[P] Pending (%1)").arg(pendingCount) : tr("[P] Pending");
+
     if (m_remoteMode) {
         m_navHintLabel->setText(
-            tr("[R/Esc] Project Mode   •   [%1/%2] Pane   •   [%3/%4] Move   •   [%5] Connect SSH   •   [%6/%7] Group   •   [/] Search")
-                .arg(keyText(m_navKeys.paneGroups),
+            tr("[R/Esc] Project Mode   •   %1   •   [%2/%3] Pane   •   [%4/%5] Move   •   [%6] Connect SSH   •   [%7/%8] Group   •   [/] Search")
+                .arg(pendingHint,
+                     keyText(m_navKeys.paneGroups),
                      keyText(m_navKeys.paneProjects),
                      keyText(m_navKeys.moveUp),
                      keyText(m_navKeys.moveDown),
@@ -1778,8 +1809,9 @@ void MainWindow::updateNavHintBar()
 
     if (m_fileMode) {
         m_navHintLabel->setText(
-            tr("[F/Esc] Project Mode   •   [G] Git Push   •   [%1/%2] Move   •   [%3] Expand/Preview   •   [%4/%5] Collapse/Expand   •   [V] CLI   •   [Shift+V] VS Code   •   [H] Hidden: %6   •   [/] Filter")
-                .arg(keyText(m_navKeys.moveUp),
+            tr("[F/Esc] Project Mode   •   [G] Git Push   •   %1   •   [%2/%3] Move   •   [%4] Expand/Preview   •   [%5/%6] Collapse/Expand   •   [V] CLI   •   [Shift+V] VS Code   •   [H] Hidden: %7   •   [/] Filter")
+                .arg(pendingHint,
+                     keyText(m_navKeys.moveUp),
                      keyText(m_navKeys.moveDown),
                      keyText(m_navKeys.confirm),
                      keyText(m_navKeys.prevAction),
@@ -1792,8 +1824,9 @@ void MainWindow::updateNavHintBar()
     const QString activeAction = actionNames.value(m_selectedActionIndex, tr("IDE"));
 
     m_navHintLabel->setText(
-        tr("[F] File Mode   •   [R] Remote   •   [G] Git Push   •   [%1/%2] Pane   •   [%3/%4] Move   •   [%5/%6] Action: %7   •   [%8] Open   •   [%9/%10] Group   •   [/] Search")
-            .arg(keyText(m_navKeys.paneGroups),
+        tr("[F] File Mode   •   [R] Remote   •   [G] Git Push   •   %1   •   [%2/%3] Pane   •   [%4/%5] Move   •   [%6/%7] Action: %8   •   [%9] Open   •   [%10/%11] Group   •   [/] Search")
+            .arg(pendingHint,
+                 keyText(m_navKeys.paneGroups),
                  keyText(m_navKeys.paneProjects),
                  keyText(m_navKeys.moveUp),
                  keyText(m_navKeys.moveDown),

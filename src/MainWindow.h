@@ -67,6 +67,7 @@ private slots:
     void openInFileManager();
     void openRemoteInBrowser();
     void openGitRemoteDialog();
+    void openPendingPushDialog();
     void copySelectedPath();
 
 private:
@@ -86,6 +87,7 @@ private:
     void updateActionIcons();
     void updateSelectedActionHighlight();
     void updateNavHintBar();
+    void updatePendingAction();
     void updateStatusBarSummary();
     void executeSelectedAction();
     void moveSelectionInList(int delta);
@@ -115,6 +117,7 @@ private:
     QTreeWidget *m_remoteTree = nullptr;
     QAction *m_fileModeAction = nullptr;
     QAction *m_remoteModeAction = nullptr;
+    QAction *m_pendingAction = nullptr;
     QAction *m_showHiddenAction = nullptr;
     QListWidget *m_groupIndex = nullptr;
     QListWidget *m_recentList = nullptr;
