@@ -21,6 +21,13 @@ struct RustDeskClientInfo
     qint64 runningPid = 0;
 };
 
+// Scope of a RustDesk backup or restore operation.
+enum class RustDeskBackupScope
+{
+    Full,
+    PeersOnly
+};
+
 // Metadata for a saved RustDesk backup archive or snapshot folder.
 struct RustDeskBackupEntry
 {
@@ -33,6 +40,7 @@ struct RustDeskBackupEntry
     QString platform;
     QString description;
     QString clientVersion;
+    QString scope = QStringLiteral("full");
     QStringList files;
     bool isValid = false;
 };
@@ -65,14 +73,18 @@ public:
     static bool createBackup(const QString &sourceConfigDir,
                              const QString &destPath,
                              QString *errorMessage = nullptr,
-                             const QString &description = QString());
+                             const QString &description = QString(),
+                             RustDeskBackupScope scope = RustDeskBackupScope::Full);
 
     // Restores files from `archiveOrDirPath` into `targetConfigDir`.
+    // If `scope` is PeersOnly, only peer files (peers/*.toml, peers.toml, RustDesk_ab)
+    // are merged and machine identity files are never overwritten.
     // If `createRollbackBackup` is true, first backs up current target config.
     static bool restoreBackup(const QString &archiveOrDirPath,
                               const QString &targetConfigDir = QString(),
                               bool createRollbackBackup = true,
-                              QString *errorMessage = nullptr);
+                              QString *errorMessage = nullptr,
+                              RustDeskBackupScope scope = RustDeskBackupScope::Full);
 
     // Scans `backupsDir` for `.tar.gz` archives or snapshot folders containing
     // a valid RustDesk manifest, sorted newest first.

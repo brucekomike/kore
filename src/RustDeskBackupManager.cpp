@@ -217,7 +217,8 @@ QString RustDeskBackupManager::parseTomlValue(const QString &tomlContent, const 
 bool RustDeskBackupManager::createBackup(const QString &sourceConfigDir,
                                         const QString &destPath,
                                         QString *errorMessage,
-                                        const QString &description)
+                                        const QString &description,
+                                        RustDeskBackupScope scope)
 {
     const QString src = sourceConfigDir.isEmpty() ? defaultRustDeskConfigDir() : sourceConfigDir;
     const QDir srcDir(src);
@@ -240,11 +241,16 @@ bool RustDeskBackupManager::createBackup(const QString &sourceConfigDir,
     const QDir stage(stagingDir.path());
 
     // Copy essential configuration files and peers
-    const QStringList rootFilters = {
-        QStringLiteral("*.toml"),
-        QStringLiteral("RustDesk_ab"),
-        QStringLiteral("id_ed25519*")
-    };
+    const QStringList rootFilters = (scope == RustDeskBackupScope::PeersOnly)
+        ? QStringList{
+            QStringLiteral("peers.toml"),
+            QStringLiteral("RustDesk_ab")
+        }
+        : QStringList{
+            QStringLiteral("*.toml"),
+            QStringLiteral("RustDesk_ab"),
+            QStringLiteral("id_ed25519*")
+        };
 
     QStringList backedUpFiles;
     for (const QString &entry : srcDir.entryList(rootFilters, QDir::Files)) {
@@ -290,6 +296,9 @@ bool RustDeskBackupManager::createBackup(const QString &sourceConfigDir,
     manifestObj[QStringLiteral("api_server")] = client.apiServer;
     manifestObj[QStringLiteral("peer_count")] = client.peerCount;
     manifestObj[QStringLiteral("description")] = description;
+    manifestObj[QStringLiteral("scope")] = (scope == RustDeskBackupScope::PeersOnly)
+        ? QStringLiteral("peers")
+        : QStringLiteral("full");
 
     QJsonArray fileArr;
     for (const QString &f : backedUpFiles) {
@@ -331,7 +340,8 @@ bool RustDeskBackupManager::createBackup(const QString &sourceConfigDir,
 bool RustDeskBackupManager::restoreBackup(const QString &archiveOrDirPath,
                                          const QString &targetConfigDir,
                                          bool createRollbackBackup,
-                                         QString *errorMessage)
+                                         QString *errorMessage,
+                                         RustDeskBackupScope scope)
 {
     const QString target = targetConfigDir.isEmpty() ? defaultRustDeskConfigDir() : targetConfigDir;
     QDir targetDir(target);
@@ -341,6 +351,9 @@ bool RustDeskBackupManager::restoreBackup(const QString &archiveOrDirPath,
     if (!readManifest(archiveOrDirPath, manifest, errorMessage)) {
         return false;
     }
+
+    const QString archiveScope = manifest[QStringLiteral("scope")].toString(QStringLiteral("full"));
+    const bool peersOnly = (scope == RustDeskBackupScope::PeersOnly) || (archiveScope == QStringLiteral("peers"));
 
     // Pre-restore rollback snapshot if target exists and has files
     if (createRollbackBackup && targetDir.exists() && !targetDir.isEmpty()) {
@@ -352,6 +365,53 @@ bool RustDeskBackupManager::restoreBackup(const QString &archiveOrDirPath,
 
     // Ensure target directory exists
     QDir().mkpath(target);
+
+    auto isPeerEntry = [](const QString &name) -> bool {
+        return name == QStringLiteral("peers")
+            || name == QStringLiteral("peers.toml")
+            || name == QStringLiteral("RustDesk_ab");
+    };
+
+    auto applyDirectory = [&](const QDir &srcDir) -> bool {
+        const QStringList entries = srcDir.entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QString &entry : entries) {
+            if (entry == QStringLiteral("manifest.json")) {
+                continue;
+            }
+            if (peersOnly && !isPeerEntry(entry)) {
+                continue;
+            }
+            const QString src = srcDir.filePath(entry);
+            const QString dst = targetDir.filePath(entry);
+            if (QFileInfo(src).isDir()) {
+                if (peersOnly && entry == QStringLiteral("peers")) {
+                    // Merge peer files without removing existing local peers
+                    QDir().mkpath(dst);
+                    QDir srcPeers(src);
+                    QDir dstPeers(dst);
+                    const QStringList pfiles = srcPeers.entryList(QDir::Files);
+                    for (const QString &pf : pfiles) {
+                        const QString pDst = dstPeers.filePath(pf);
+                        if (QFile::exists(pDst)) {
+                            QFile::remove(pDst);
+                        }
+                        QFile::copy(srcPeers.filePath(pf), pDst);
+                    }
+                } else {
+                    if (targetDir.exists(entry)) {
+                        removeRecursively(dst);
+                    }
+                    copyRecursively(src, dst);
+                }
+            } else {
+                if (targetDir.exists(entry)) {
+                    QFile::remove(dst);
+                }
+                QFile::copy(src, dst);
+            }
+        }
+        return true;
+    };
 
     const bool isTarGz = archiveOrDirPath.endsWith(QStringLiteral(".tar.gz"), Qt::CaseInsensitive)
                       || archiveOrDirPath.endsWith(QStringLiteral(".tgz"), Qt::CaseInsensitive);
@@ -369,28 +429,7 @@ bool RustDeskBackupManager::restoreBackup(const QString &archiveOrDirPath,
             return false;
         }
 
-        // Copy extracted files into targetConfigDir (excluding manifest.json)
-        QDir extracted(extractDir.path());
-        const QStringList entries = extracted.entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
-        for (const QString &entry : entries) {
-            if (entry == QStringLiteral("manifest.json")) {
-                continue;
-            }
-            const QString src = extracted.filePath(entry);
-            const QString dst = targetDir.filePath(entry);
-            if (QFileInfo(src).isDir()) {
-                if (targetDir.exists(entry)) {
-                    removeRecursively(dst);
-                }
-                copyRecursively(src, dst);
-            } else {
-                if (targetDir.exists(entry)) {
-                    QFile::remove(dst);
-                }
-                QFile::copy(src, dst);
-            }
-        }
-        return true;
+        return applyDirectory(QDir(extractDir.path()));
     }
 
     // Direct directory restore
@@ -402,27 +441,7 @@ bool RustDeskBackupManager::restoreBackup(const QString &archiveOrDirPath,
         return false;
     }
 
-    const QStringList entries = srcDir.entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
-    for (const QString &entry : entries) {
-        if (entry == QStringLiteral("manifest.json")) {
-            continue;
-        }
-        const QString src = srcDir.filePath(entry);
-        const QString dst = targetDir.filePath(entry);
-        if (QFileInfo(src).isDir()) {
-            if (targetDir.exists(entry)) {
-                removeRecursively(dst);
-            }
-            copyRecursively(src, dst);
-        } else {
-            if (targetDir.exists(entry)) {
-                QFile::remove(dst);
-            }
-            QFile::copy(src, dst);
-        }
-    }
-
-    return true;
+    return applyDirectory(srcDir);
 }
 
 QList<RustDeskBackupEntry> RustDeskBackupManager::listBackups(const QString &backupsDir)
@@ -453,6 +472,7 @@ QList<RustDeskBackupEntry> RustDeskBackupManager::listBackups(const QString &bac
             entry.peerCount = manifest[QStringLiteral("peer_count")].toInt();
             entry.platform = manifest[QStringLiteral("platform")].toString();
             entry.description = manifest[QStringLiteral("description")].toString();
+            entry.scope = manifest[QStringLiteral("scope")].toString(QStringLiteral("full"));
             const QString createdStr = manifest[QStringLiteral("created_at")].toString();
             if (!createdStr.isEmpty()) {
                 const QDateTime dt = QDateTime::fromString(createdStr, Qt::ISODate);

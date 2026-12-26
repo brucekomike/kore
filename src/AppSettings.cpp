@@ -301,3 +301,23 @@ void AppSettings::setNavigationKeybindings(const NavigationKeybindings &bindings
     saveKey(QStringLiteral("prevGroup"), bindings.prevGroup);
     saveKey(QStringLiteral("nextGroup"), bindings.nextGroup);
 }
+
+QByteArray AppSettings::windowGeometry(const QString &name) const
+{
+    return m_settings.value(QStringLiteral("window/%1/geometry").arg(name)).toByteArray();
+}
+
+void AppSettings::setWindowGeometry(const QString &name, const QByteArray &geometry)
+{
+    m_settings.setValue(QStringLiteral("window/%1/geometry").arg(name), geometry);
+}
+
+QByteArray AppSettings::windowState(const QString &name) const
+{
+    return m_settings.value(QStringLiteral("window/%1/state").arg(name)).toByteArray();
+}
+
+void AppSettings::setWindowState(const QString &name, const QByteArray &state)
+{
+    m_settings.setValue(QStringLiteral("window/%1/state").arg(name), state);
+}
