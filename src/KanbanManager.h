@@ -52,7 +52,7 @@ class KanbanManager
 public:
     explicit KanbanManager(const QString &storagePath = QString());
 
-    static QString defaultStoragePath();
+    static QString defaultStoragePath(const QString &workspaceRoot = QString());
     static QString normalizeColor(const QString &color, const QString &fallback = QStringLiteral("3b82f6"));
     static QString normalizeWorkspacePath(const QString &workspacePath);
 

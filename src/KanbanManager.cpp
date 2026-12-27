@@ -233,8 +233,12 @@ KanbanManager::KanbanManager(const QString &storagePath)
 {
 }
 
-QString KanbanManager::defaultStoragePath()
+QString KanbanManager::defaultStoragePath(const QString &workspaceRoot)
 {
+    const QString normalized = normalizeWorkspacePath(workspaceRoot);
+    if (!normalized.isEmpty()) {
+        return QDir::cleanPath(QDir(normalized).filePath(QStringLiteral(".local/kore-deck/kanban.json")));
+    }
     return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
         .filePath(QStringLiteral("kanban.json"));
 }

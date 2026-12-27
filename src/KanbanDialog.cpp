@@ -614,6 +614,7 @@ KanbanDialog::KanbanDialog(const QString &workspaceRoot,
     : QDialog(parent)
     , m_workspaceRoot(KanbanManager::normalizeWorkspacePath(workspaceRoot))
     , m_settings(settings)
+    , m_manager(KanbanManager::defaultStoragePath(m_workspaceRoot))
 {
     setWindowTitle(tr("kore - Kanban Boards"));
     resize(1160, 720);

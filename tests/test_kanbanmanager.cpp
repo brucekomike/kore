@@ -20,6 +20,7 @@ private slots:
     void moveCardAcrossAndWithinStacksDeterministic();
     void deleteLabelStripsFromAllCards();
     void detectWorkspaceBoardHintParsesSafely();
+    void defaultStoragePathUsesWorkspaceLocalKoreDeck();
 };
 
 void TestKanbanManager::missingFileLoadsEmptyAndRoundTripsAllFields()
@@ -278,6 +279,18 @@ void TestKanbanManager::detectWorkspaceBoardHintParsesSafely()
     f.write("MK_TASK_BOARD_NAME=PlainBoard # trailing comment\n");
     f.close();
     QCOMPARE(KanbanManager::detectWorkspaceBoardHint(dir.path()), QStringLiteral("PlainBoard"));
+}
+
+void TestKanbanManager::defaultStoragePathUsesWorkspaceLocalKoreDeck()
+{
+    const QString ws = QStringLiteral("C:/Work/MyRepo/");
+    const QString expected = QDir::cleanPath(QStringLiteral("C:/Work/MyRepo/.local/kore-deck/kanban.json"));
+    QCOMPARE(KanbanManager::defaultStoragePath(ws), expected);
+
+    const QString fallback = KanbanManager::defaultStoragePath();
+    QVERIFY(fallback.endsWith(QStringLiteral("/kanban.json"))
+            || fallback.endsWith(QStringLiteral("\\kanban.json")));
+    QVERIFY(!fallback.contains(QStringLiteral(".local/kore-deck")));
 }
 
 QTEST_APPLESS_MAIN(TestKanbanManager)
