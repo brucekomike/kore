@@ -40,6 +40,8 @@ add_library(kore_core STATIC
     src/GitConfigManager.cpp
     src/PendingPushManager.h
     src/PendingPushManager.cpp
+    src/KanbanManager.h
+    src/KanbanManager.cpp
 )
 
 target_include_directories(kore_core PUBLIC src)
@@ -63,6 +65,8 @@ add_executable(kore
     src/GitRemoteDialog.cpp
     src/PendingPushDialog.h
     src/PendingPushDialog.cpp
+    src/KanbanDialog.h
+    src/KanbanDialog.cpp
     src/resources.qrc
 )
 

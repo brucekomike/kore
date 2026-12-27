@@ -70,6 +70,7 @@ private slots:
     void openRemoteInBrowser();
     void openGitRemoteDialog();
     void openPendingPushDialog();
+    void openKanbanDialog();
     void copySelectedPath();
 
 private:
@@ -122,6 +123,7 @@ private:
     QAction *m_fileModeAction = nullptr;
     QAction *m_remoteModeAction = nullptr;
     QAction *m_pendingAction = nullptr;
+    QAction *m_kanbanAction = nullptr;
     QAction *m_showHiddenAction = nullptr;
     QListWidget *m_groupIndex = nullptr;
     QListWidget *m_recentList = nullptr;
