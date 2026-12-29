@@ -49,6 +49,12 @@ The primary goal of `kore` is to simplify the discovery and management of projec
   - `R`: Toggle Remote SSH Mode (`Esc` exits)
   - `G`: Open Git Remote & Push dialog for the selected repository
   - `P`: Toggle the Pending Push approval window (`PendingPushDialog`)
+  - `K`: Open the local Kanban boards dialog (`KanbanDialog`)
+  - `M`: Open the offline multi-repo Projects Hub (`ProjectHubDialog`)
+- **Offline Projects Hub (`M`) & Shared `kore-deck` Store:**
+  - Sibling JSON files under `<workspaceRoot>/.local/kore-deck/`: `kanban.json` and `projects.json` (`version: 1`), plus optional Markdown specs under `specs/<project-slug>/<spec-slug>.md`.
+  - Atomic `QSaveFile` persistence; corrupt JSON or non-object roots are never overwritten.
+  - Supports multi-repo projects matched against live workspace Git status, local/inline Markdown specs, versions (with `repoRefs`), milestones, features, chronological schedules with overdue detection, progress summaries, Markdown export, and optional card cross-links (`projectId`, `versionId`, `milestoneId`, `featureId`, `repoId`) serialized only when non-empty.
 - **Pending Push Approval Window (`P`):**
   - Reads pending push requests from `<workspaceRoot>/.local/pendings/*.json`, verifies live Git state (branch, HEAD commit, remote URL, no embedded credentials), and executes safe non-forced `git push <remote> <branch>:<target_ref>`.
   - `W` / `S` or `Up` / `Down`: Navigate pending entries (`Shift` extends multi-selection; `Cmd/Ctrl+A` selects all)

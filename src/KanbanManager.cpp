@@ -105,6 +105,21 @@ QJsonObject cardToJson(const KanbanCard &card)
     }
     obj.insert(QStringLiteral("labelIds"), labelsArr);
     obj.insert(QStringLiteral("createdAt"), card.createdAt);
+    if (!card.projectId.trimmed().isEmpty()) {
+        obj.insert(QStringLiteral("projectId"), card.projectId.trimmed());
+    }
+    if (!card.versionId.trimmed().isEmpty()) {
+        obj.insert(QStringLiteral("versionId"), card.versionId.trimmed());
+    }
+    if (!card.milestoneId.trimmed().isEmpty()) {
+        obj.insert(QStringLiteral("milestoneId"), card.milestoneId.trimmed());
+    }
+    if (!card.featureId.trimmed().isEmpty()) {
+        obj.insert(QStringLiteral("featureId"), card.featureId.trimmed());
+    }
+    if (!card.repoId.trimmed().isEmpty()) {
+        obj.insert(QStringLiteral("repoId"), card.repoId.trimmed());
+    }
     return obj;
 }
 
@@ -126,6 +141,11 @@ KanbanCard cardFromJson(const QJsonObject &obj)
         }
     }
     card.createdAt = obj.value(QStringLiteral("createdAt")).toString().trimmed();
+    card.projectId = obj.value(QStringLiteral("projectId")).toString().trimmed();
+    card.versionId = obj.value(QStringLiteral("versionId")).toString().trimmed();
+    card.milestoneId = obj.value(QStringLiteral("milestoneId")).toString().trimmed();
+    card.featureId = obj.value(QStringLiteral("featureId")).toString().trimmed();
+    card.repoId = obj.value(QStringLiteral("repoId")).toString().trimmed();
     return card;
 }
 
@@ -531,6 +551,56 @@ QString KanbanManager::defaultTargetStackId(const QString &boardId) const
     return activeStacks.first()->id;
 }
 
+QList<KanbanCardRef> KanbanManager::findCardsByProject(const QString &projectId) const
+{
+    QList<KanbanCardRef> result;
+    const QString key = projectId.trimmed();
+    if (key.isEmpty()) {
+        return result;
+    }
+    for (const KanbanBoard &board : m_boards) {
+        for (const KanbanStack &stack : board.stacks) {
+            for (const KanbanCard &card : stack.cards) {
+                if (card.projectId.compare(key, Qt::CaseInsensitive) == 0) {
+                    KanbanCardRef ref;
+                    ref.boardId = board.id;
+                    ref.boardTitle = board.title;
+                    ref.stackId = stack.id;
+                    ref.stackTitle = stack.title;
+                    ref.card = card;
+                    result.append(std::move(ref));
+                }
+            }
+        }
+    }
+    return result;
+}
+
+QList<KanbanCardRef> KanbanManager::findCardsByFeature(const QString &featureId) const
+{
+    QList<KanbanCardRef> result;
+    const QString key = featureId.trimmed();
+    if (key.isEmpty()) {
+        return result;
+    }
+    for (const KanbanBoard &board : m_boards) {
+        for (const KanbanStack &stack : board.stacks) {
+            for (const KanbanCard &card : stack.cards) {
+                if (card.featureId.compare(key, Qt::CaseInsensitive) == 0) {
+                    KanbanCardRef ref;
+                    ref.boardId = board.id;
+                    ref.boardTitle = board.title;
+                    ref.stackId = stack.id;
+                    ref.stackTitle = stack.title;
+                    ref.card = card;
+                    result.append(std::move(ref));
+                }
+            }
+        }
+    }
+    return result;
+}
+
 QString KanbanManager::createBoard(const QString &title,
                                    const QString &color,
                                    const QString &workspacePath,
@@ -793,6 +863,35 @@ bool KanbanManager::setCardDone(const QString &boardId, const QString &cardId, b
     } else {
         card.completedAt.clear();
     }
+    board.updatedAt = nowIsoUtc();
+    return true;
+}
+
+bool KanbanManager::setCardLinks(const QString &boardId,
+                                 const QString &cardId,
+                                 const QString &projectId,
+                                 const QString &versionId,
+                                 const QString &milestoneId,
+                                 const QString &featureId,
+                                 const QString &repoId)
+{
+    const int boardIdx = findBoardIndex(boardId);
+    if (boardIdx < 0) {
+        return false;
+    }
+    KanbanBoard &board = m_boards[boardIdx];
+    int stackIdx = -1;
+    int cardIdx = -1;
+    if (!findCardLocation(board, cardId, &stackIdx, &cardIdx)) {
+        return false;
+    }
+
+    KanbanCard &card = board.stacks[stackIdx].cards[cardIdx];
+    card.projectId = projectId.trimmed();
+    card.versionId = versionId.trimmed();
+    card.milestoneId = milestoneId.trimmed();
+    card.featureId = featureId.trimmed();
+    card.repoId = repoId.trimmed();
     board.updatedAt = nowIsoUtc();
     return true;
 }

@@ -11,6 +11,8 @@ The UI layer handles user interaction, event processing, and presentation of pro
 - **`MainWindow`**: The central component. Manages the main application window, the project grid/list, and the sidebar/toolbar.
 - **`SettingsDialog`**: Provides a user interface for configuring workspace paths, command templates, and RustDesk settings.
 - **`RustDeskBackupDialog`**: A specialized wizard for managing the RustDesk backup and migration workflow.
+- **`KanbanDialog`**: Resizable dialog for local workspace-scoped Kanban boards with optional project link badges and selectors.
+- **`ProjectHubDialog`**: Six-tab offline multi-repo project management dialog (Overview & Repos, Specs, Versions & Milestones, Features, Schedule, Task Board).
 
 ### 2.2 Logic Layer (Core Services)
 This layer contains the "brains" of the application, responsible for filesystem interaction and data processing.
@@ -18,6 +20,8 @@ This layer contains the "brains" of the application, responsible for filesystem 
 - **`ProjectScanner`**: Scans the resolved workspace directory. It identifies Git repositories and other project structures to populate the project list.
 - **`RepoBackupManager` & `RustDeskBackupManager`**: Orchestrate the logic for inspecting, bundling, and restoring RustDesk client configurations.
 - **`AppSettings`**: An abstraction layer for interacting with the platform-specific persistent storage (e.g., macOS preferences, Windows Registry, or Linux INI files).
+- **`KanbanManager`**: Local atomic JSON store (`<workspace>/.local/kore-deck/kanban.json`) for boards, stacks, labels, and cards (with optional project-link keys).
+- **`ProjectPlanManager`**: Sibling atomic JSON store (`<workspace>/.local/kore-deck/projects.json`) sharing its schema with the `kore-deck` CLI for multi-repo projects, local Markdown specs, versions, milestones, features, schedules, progress rollups, and Markdown export.
 
 ### 2.3 Data & Persistence Layer
 - **Project Metadata:** Real-time calculation of disk size and modification times.

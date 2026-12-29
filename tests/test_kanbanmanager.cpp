@@ -2,8 +2,10 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -21,6 +23,7 @@ private slots:
     void deleteLabelStripsFromAllCards();
     void detectWorkspaceBoardHintParsesSafely();
     void defaultStoragePathUsesWorkspaceLocalKoreDeck();
+    void cardLinksOptionalAndBackwardCompatible();
 };
 
 void TestKanbanManager::missingFileLoadsEmptyAndRoundTripsAllFields()
@@ -291,6 +294,64 @@ void TestKanbanManager::defaultStoragePathUsesWorkspaceLocalKoreDeck()
     QVERIFY(fallback.endsWith(QStringLiteral("/kanban.json"))
             || fallback.endsWith(QStringLiteral("\\kanban.json")));
     QVERIFY(!fallback.contains(QStringLiteral(".local/kore-deck")));
+}
+
+void TestKanbanManager::cardLinksOptionalAndBackwardCompatible()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString jsonPath = dir.filePath(QStringLiteral("kanban.json"));
+
+    KanbanManager mgr(jsonPath);
+    const QString b = mgr.createBoard(QStringLiteral("LinkBoard"));
+    const QString unlinkedId = mgr.createCard(b, QString(), QStringLiteral("Plain Card"));
+    const QString linkedId = mgr.createCard(b, QString(), QStringLiteral("Linked Card"));
+    QVERIFY(mgr.setCardLinks(b, linkedId,
+                             QStringLiteral("proj-1"),
+                             QStringLiteral("ver-1"),
+                             QStringLiteral("ms-1"),
+                             QStringLiteral("feat-1"),
+                             QStringLiteral("repo-1")));
+
+    QString err;
+    QVERIFY2(mgr.save(&err), qPrintable(err));
+
+    QFile f(jsonPath);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    f.close();
+    const QJsonArray cards = doc.object().value(QStringLiteral("boards")).toArray().at(0)
+                                 .toObject().value(QStringLiteral("stacks")).toArray().at(0)
+                                 .toObject().value(QStringLiteral("cards")).toArray();
+    QCOMPARE(cards.size(), 2);
+
+    const QSet<QString> expectedNineKeys = {
+        QStringLiteral("id"), QStringLiteral("title"), QStringLiteral("description"),
+        QStringLiteral("order"), QStringLiteral("dueDate"), QStringLiteral("done"),
+        QStringLiteral("completedAt"), QStringLiteral("labelIds"), QStringLiteral("createdAt"),
+    };
+    for (const QJsonValue &v : cards) {
+        const QJsonObject obj = v.toObject();
+        const QStringList keys = obj.keys();
+        const QSet<QString> keySet(keys.begin(), keys.end());
+        if (obj.value(QStringLiteral("id")).toString() == unlinkedId) {
+            QCOMPARE(keySet, expectedNineKeys);
+        } else if (obj.value(QStringLiteral("id")).toString() == linkedId) {
+            QCOMPARE(obj.value(QStringLiteral("projectId")).toString(), QStringLiteral("proj-1"));
+            QCOMPARE(obj.value(QStringLiteral("versionId")).toString(), QStringLiteral("ver-1"));
+            QCOMPARE(obj.value(QStringLiteral("milestoneId")).toString(), QStringLiteral("ms-1"));
+            QCOMPARE(obj.value(QStringLiteral("featureId")).toString(), QStringLiteral("feat-1"));
+            QCOMPARE(obj.value(QStringLiteral("repoId")).toString(), QStringLiteral("repo-1"));
+        }
+    }
+
+    KanbanManager reloaded(jsonPath);
+    QVERIFY2(reloaded.load(&err), qPrintable(err));
+    const KanbanCard *plain = reloaded.findCard(b, unlinkedId);
+    QVERIFY(plain != nullptr);
+    QVERIFY(plain->projectId.isEmpty() && plain->featureId.isEmpty());
+    QCOMPARE(reloaded.findCardsByProject(QStringLiteral("proj-1")).size(), 1);
+    QCOMPARE(reloaded.findCardsByFeature(QStringLiteral("feat-1")).first().card.id, linkedId);
 }
 
 QTEST_APPLESS_MAIN(TestKanbanManager)

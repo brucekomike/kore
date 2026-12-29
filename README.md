@@ -28,8 +28,16 @@ custom folder of your choosing).
 - **Keyboard Navigation & Pending Push Queue (`P`)**: Full keyboard navigation
   (`Q`/`E` panes, `W`/`S` move, `A`/`D` actions, `Space`/`Enter` open, `/` search,
   `F` File Mode, `R` Remote Mode, `G` Git Remote & Push, `P` toggle Pending Push
-  approval window with multi-select and `Left`/`Right` (`A`/`D`) action toggle
-  for `<workspace>/.local/pendings/*.json`).
+  approval window, `K` Kanban boards, `M` offline multi-repo Projects Hub with
+  multi-select and `Left`/`Right` (`A`/`D`) action toggle for
+  `<workspace>/.local/pendings/*.json`).
+- **Offline Projects Hub (`M`) & Local Kanban (`K`)**: Local-only multi-repo
+  project management stored in `<workspace>/.local/kore-deck/projects.json`
+  alongside `kanban.json` (plus optional Markdown specs under
+  `.local/kore-deck/specs/`). Tracks repos matched against live workspace Git
+  status, specs, versions, milestones, features, unified schedules with overdue
+  detection, progress rollups, Markdown export, and bidirectional Kanban card
+  links (preserving the legacy 9-key serialization for unlinked cards).
 - **RustDesk Client Backup & Migration**: Inspects active RustDesk client
   configurations (server addresses, active peers, address book data), creates
   portable timestamped `.tar.gz` backup bundles with structured manifests,

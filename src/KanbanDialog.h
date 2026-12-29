@@ -1,6 +1,7 @@
 #pragma once
 
 #include "KanbanManager.h"
+#include "ProjectPlanManager.h"
 
 #include <QDialog>
 #include <QString>
@@ -28,7 +29,8 @@ class KanbanDialog : public QDialog
 public:
     explicit KanbanDialog(const QString &workspaceRoot,
                           AppSettings *settings = nullptr,
-                          QWidget *parent = nullptr);
+                          QWidget *parent = nullptr,
+                          const QString &initialBoardId = QString());
     ~KanbanDialog() override = default;
 
 protected:
@@ -72,7 +74,9 @@ private:
     QString m_workspaceRoot;
     AppSettings *m_settings = nullptr;
     KanbanManager m_manager;
+    ProjectPlanManager m_plan;
     QString m_activeBoardId;
+    QString m_initialBoardId;
     bool m_populatingCombos = false;
 
     QComboBox *m_scopeCombo = nullptr;

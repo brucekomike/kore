@@ -7,6 +7,7 @@
 #include "KanbanDialog.h"
 #include "PendingPushDialog.h"
 #include "PendingPushManager.h"
+#include "ProjectHubDialog.h"
 #include "ProjectScanner.h"
 #include "SettingsDialog.h"
 #include "WorkspaceResolver.h"
@@ -281,6 +282,10 @@ void MainWindow::buildUi()
     m_kanbanAction = toolBar->addAction(tr("Kanban (K)"));
     m_kanbanAction->setToolTip(tr("Open local Kanban boards for this workspace (K)"));
     connect(m_kanbanAction, &QAction::triggered, this, &MainWindow::openKanbanDialog);
+
+    m_projectsHubAction = toolBar->addAction(tr("Projects (M)"));
+    m_projectsHubAction->setToolTip(tr("Open offline multi-repo Projects Hub (M)"));
+    connect(m_projectsHubAction, &QAction::triggered, this, &MainWindow::openProjectHubDialog);
 
     QAction *settingsAction = toolBar->addAction(tr("Settings"));
 #if defined(Q_OS_MACOS)
@@ -1070,6 +1075,12 @@ void MainWindow::openKanbanDialog()
     dialog.exec();
 }
 
+void MainWindow::openProjectHubDialog()
+{
+    ProjectHubDialog dialog(m_workspaceRoot, m_projects, &m_settings, this);
+    dialog.exec();
+}
+
 void MainWindow::updatePendingAction()
 {
     if (!m_pendingAction) {
@@ -1485,6 +1496,11 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
         return true;
     }
 
+    if (key == Qt::Key_M) {
+        openProjectHubDialog();
+        return true;
+    }
+
     if (m_remoteMode) {
         if (key == Qt::Key_Escape) {
             m_remoteModeAction->setChecked(false);
@@ -1867,7 +1883,7 @@ void MainWindow::updateNavHintBar()
 
     if (m_remoteMode) {
         m_navHintLabel->setText(
-            tr("[R/Esc] Project Mode   •   %1   •   [K] Kanban   •   [/] Search\n"
+            tr("[R/Esc] Project Mode   •   %1   •   [K] Kanban   •   [M] Projects   •   [/] Search\n"
                "[%2/%3] Pane   •   [%4/%5] Move   •   [%6] Connect SSH   •   [%7/%8] Group")
                 .arg(pendingHint,
                      keyText(m_navKeys.paneGroups),
@@ -1882,7 +1898,7 @@ void MainWindow::updateNavHintBar()
 
     if (m_fileMode) {
         m_navHintLabel->setText(
-            tr("[F/Esc] Project Mode   •   [G] Git Push   •   %1   •   [K] Kanban   •   [H] Hidden: %7   •   [/] Filter\n"
+            tr("[F/Esc] Project Mode   •   [G] Git Push   •   %1   •   [K] Kanban   •   [M] Projects   •   [H] Hidden: %7   •   [/] Filter\n"
                "[%2/%3] Move   •   [%4] Expand/Preview   •   [%5/%6] Collapse/Expand   •   [V] CLI   •   [Shift+V] VS Code")
                 .arg(pendingHint,
                      keyText(m_navKeys.moveUp),
@@ -1898,7 +1914,7 @@ void MainWindow::updateNavHintBar()
     const QString activeAction = actionNames.value(m_selectedActionIndex, tr("IDE"));
 
     m_navHintLabel->setText(
-        tr("[F] File Mode   •   [R] Remote   •   [G] Git Push   •   %1   •   [K] Kanban   •   [/] Search\n"
+        tr("[F] File Mode   •   [R] Remote   •   [G] Git Push   •   %1   •   [K] Kanban   •   [M] Projects   •   [/] Search\n"
            "[%2/%3] Pane   •   [%4/%5] Move   •   [%6/%7] Action: %8   •   [%9] Open   •   [%10/%11] Group")
             .arg(pendingHint,
                  keyText(m_navKeys.paneGroups),

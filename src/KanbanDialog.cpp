@@ -291,12 +291,14 @@ public:
                    const KanbanBoard &board,
                    const QString &initialStackId,
                    const KanbanCard *existing,
+                   const ProjectPlanManager *plan = nullptr,
                    QWidget *parent = nullptr)
         : QDialog(parent)
         , m_isEdit(existing != nullptr)
+        , m_plan(plan)
     {
         setWindowTitle(dialogTitle);
-        resize(520, 480);
+        resize(540, 560);
 
         auto *layout = new QVBoxLayout(this);
         auto *form = new QFormLayout();
@@ -371,6 +373,36 @@ public:
             m_doneCheck->setChecked(existing->done);
         }
         form->addRow(tr("Done:"), m_doneCheck);
+
+        // Optional offline project links
+        if (m_plan && !m_plan->projects(true).isEmpty()) {
+            m_projectCombo = new QComboBox(this);
+            m_versionCombo = new QComboBox(this);
+            m_milestoneCombo = new QComboBox(this);
+            m_featureCombo = new QComboBox(this);
+
+            m_projectCombo->addItem(tr("(Unlinked)"), QString());
+            for (const OfflineProject &p : m_plan->projects(true)) {
+                m_projectCombo->addItem(p.name, p.id);
+            }
+            const QString initProj = existing ? existing->projectId : QString();
+            const QString initVer = existing ? existing->versionId : QString();
+            const QString initMs = existing ? existing->milestoneId : QString();
+            const QString initFeat = existing ? existing->featureId : QString();
+            m_repoId = existing ? existing->repoId : QString();
+
+            m_projectCombo->setCurrentIndex(qMax(0, m_projectCombo->findData(initProj)));
+            populateProjectChildCombos(initProj, initVer, initMs, initFeat);
+
+            connect(m_projectCombo, &QComboBox::currentIndexChanged, this, [this](int) {
+                populateProjectChildCombos(m_projectCombo->currentData().toString(), QString(), QString(), QString());
+            });
+
+            form->addRow(tr("Project Link:"), m_projectCombo);
+            form->addRow(tr("Version Link:"), m_versionCombo);
+            form->addRow(tr("Milestone Link:"), m_milestoneCombo);
+            form->addRow(tr("Feature Link:"), m_featureCombo);
+        }
 
         layout->addLayout(form);
 
@@ -447,6 +479,12 @@ public:
                    : QString();
     }
     bool done() const { return m_doneCheck->isChecked(); }
+    QString projectId() const { return m_projectCombo ? m_projectCombo->currentData().toString() : QString(); }
+    QString versionId() const { return m_versionCombo ? m_versionCombo->currentData().toString() : QString(); }
+    QString milestoneId() const { return m_milestoneCombo ? m_milestoneCombo->currentData().toString() : QString(); }
+    QString featureId() const { return m_featureCombo ? m_featureCombo->currentData().toString() : QString(); }
+    QString repoId() const { return projectId().isEmpty() ? QString() : m_repoId; }
+    bool hasProjectSelectors() const { return m_projectCombo != nullptr; }
     QStringList labelIds() const
     {
         QStringList ids;
@@ -460,14 +498,57 @@ public:
     bool deleteRequested() const { return m_deleteRequested; }
 
 private:
+    void populateProjectChildCombos(const QString &projId,
+                                    const QString &verId,
+                                    const QString &msId,
+                                    const QString &featId)
+    {
+        if (!m_versionCombo || !m_milestoneCombo || !m_featureCombo) {
+            return;
+        }
+        m_versionCombo->clear();
+        m_milestoneCombo->clear();
+        m_featureCombo->clear();
+        m_versionCombo->addItem(tr("(None)"), QString());
+        m_milestoneCombo->addItem(tr("(None)"), QString());
+        m_featureCombo->addItem(tr("(None)"), QString());
+
+        const OfflineProject *p = m_plan ? m_plan->findProject(projId) : nullptr;
+        const bool enabled = (p != nullptr);
+        m_versionCombo->setEnabled(enabled);
+        m_milestoneCombo->setEnabled(enabled);
+        m_featureCombo->setEnabled(enabled);
+        if (!p) {
+            return;
+        }
+        for (const ProjectVersion &v : p->versions) {
+            m_versionCombo->addItem(v.name, v.id);
+        }
+        for (const ProjectMilestone &m : p->milestones) {
+            m_milestoneCombo->addItem(m.title, m.id);
+        }
+        for (const ProjectFeature &f : p->features) {
+            m_featureCombo->addItem(f.title, f.id);
+        }
+        m_versionCombo->setCurrentIndex(qMax(0, m_versionCombo->findData(verId)));
+        m_milestoneCombo->setCurrentIndex(qMax(0, m_milestoneCombo->findData(msId)));
+        m_featureCombo->setCurrentIndex(qMax(0, m_featureCombo->findData(featId)));
+    }
+
     bool m_isEdit = false;
     bool m_deleteRequested = false;
+    const ProjectPlanManager *m_plan = nullptr;
+    QString m_repoId;
     QLineEdit *m_titleEdit = nullptr;
     QPlainTextEdit *m_descEdit = nullptr;
     QComboBox *m_stackCombo = nullptr;
     QCheckBox *m_dueEnableCheck = nullptr;
     QDateEdit *m_dueDateEdit = nullptr;
     QCheckBox *m_doneCheck = nullptr;
+    QComboBox *m_projectCombo = nullptr;
+    QComboBox *m_versionCombo = nullptr;
+    QComboBox *m_milestoneCombo = nullptr;
+    QComboBox *m_featureCombo = nullptr;
     QList<QPair<QString, QCheckBox *>> m_labelChecks;
 };
 
@@ -610,11 +691,14 @@ private:
 
 KanbanDialog::KanbanDialog(const QString &workspaceRoot,
                            AppSettings *settings,
-                           QWidget *parent)
+                           QWidget *parent,
+                           const QString &initialBoardId)
     : QDialog(parent)
     , m_workspaceRoot(KanbanManager::normalizeWorkspacePath(workspaceRoot))
     , m_settings(settings)
     , m_manager(KanbanManager::defaultStoragePath(m_workspaceRoot))
+    , m_plan(ProjectPlanManager::storagePathFromKanbanPath(m_manager.storagePath()))
+    , m_initialBoardId(initialBoardId.trimmed())
 {
     setWindowTitle(tr("kore - Kanban Boards"));
     resize(1160, 720);
@@ -803,8 +887,16 @@ void KanbanDialog::reloadFromDisk()
                              tr("Failed to load Kanban boards from:\n%1\n\n%2\n\nThe existing file was not modified.")
                                  .arg(m_manager.storagePath(), err));
     }
+    // Best-effort read-only load of sibling projects.json for link badges and selectors
+    m_plan.load();
 
     QString preferred = m_activeBoardId;
+    if (preferred.isEmpty() && !m_initialBoardId.isEmpty()) {
+        if (const KanbanBoard *match = m_manager.findBoard(m_initialBoardId)) {
+            preferred = match->id;
+        }
+        m_initialBoardId.clear();
+    }
     if (preferred.isEmpty()) {
         const QString hint = KanbanManager::detectWorkspaceBoardHint(m_workspaceRoot);
         if (!hint.isEmpty()) {
@@ -1065,7 +1157,7 @@ void KanbanDialog::onAddCard(const QString &stackId)
         return;
     }
 
-    CardEditDialog dlg(tr("New Card"), *board, targetStackId, nullptr, this);
+    CardEditDialog dlg(tr("New Card"), *board, targetStackId, nullptr, &m_plan, this);
     if (dlg.exec() != QDialog::Accepted) {
         return;
     }
@@ -1076,6 +1168,15 @@ void KanbanDialog::onAddCard(const QString &stackId)
                                                    dlg.description(),
                                                    dlg.dueDate(),
                                                    dlg.labelIds());
+    if (!newCardId.isEmpty() && dlg.hasProjectSelectors() && !dlg.projectId().isEmpty()) {
+        m_manager.setCardLinks(m_activeBoardId,
+                               newCardId,
+                               dlg.projectId(),
+                               dlg.versionId(),
+                               dlg.milestoneId(),
+                               dlg.featureId(),
+                               dlg.repoId());
+    }
     if (!newCardId.isEmpty() && dlg.done()) {
         m_manager.setCardDone(m_activeBoardId, newCardId, true);
     }
@@ -1093,7 +1194,7 @@ void KanbanDialog::onEditCard(const QString &cardId)
     const QString currentStackId = m_manager.findStackIdForCard(m_activeBoardId, cardId);
     const KanbanCard cardCopy = *card;
 
-    CardEditDialog dlg(tr("Edit Card"), *board, currentStackId, &cardCopy, this);
+    CardEditDialog dlg(tr("Edit Card"), *board, currentStackId, &cardCopy, &m_plan, this);
     if (dlg.exec() != QDialog::Accepted) {
         return;
     }
@@ -1107,6 +1208,15 @@ void KanbanDialog::onEditCard(const QString &cardId)
                              dlg.description(),
                              dlg.dueDate(),
                              dlg.labelIds());
+        if (dlg.hasProjectSelectors()) {
+            m_manager.setCardLinks(m_activeBoardId,
+                                   cardCopy.id,
+                                   dlg.projectId(),
+                                   dlg.versionId(),
+                                   dlg.milestoneId(),
+                                   dlg.featureId(),
+                                   dlg.repoId());
+        }
         m_manager.setCardDone(m_activeBoardId, cardCopy.id, dlg.done());
         const QString desiredStackId = dlg.stackId();
         if (!desiredStackId.isEmpty() && desiredStackId != currentStackId) {
@@ -1338,6 +1448,41 @@ void KanbanDialog::rebuildColumns()
                 }
                 lblRow->addStretch();
                 cLayout->addLayout(lblRow);
+            }
+
+            // Project / version / milestone / feature link badge
+            if (!card.projectId.isEmpty()) {
+                QStringList linkParts;
+                if (const OfflineProject *proj = m_plan.findProject(card.projectId)) {
+                    linkParts << proj->name;
+                    if (!card.versionId.isEmpty()) {
+                        if (const ProjectVersion *ver = m_plan.findVersion(proj->id, card.versionId)) {
+                            linkParts << ver->name;
+                        }
+                    }
+                    if (!card.milestoneId.isEmpty()) {
+                        if (const ProjectMilestone *ms = m_plan.findMilestone(proj->id, card.milestoneId)) {
+                            linkParts << ms->title;
+                        }
+                    }
+                    if (!card.featureId.isEmpty()) {
+                        if (const ProjectFeature *feat = m_plan.findFeature(proj->id, card.featureId)) {
+                            linkParts << feat->title;
+                        }
+                    }
+                } else {
+                    linkParts << tr("Project");
+                }
+                auto *linkPill = new QLabel(linkParts.join(QStringLiteral(" · ")), cardWidget);
+                linkPill->setTextFormat(Qt::PlainText);
+                linkPill->setWordWrap(true);
+                const QString linkBg = dark ? QStringLiteral("#1e3a5f") : QStringLiteral("#dbeafe");
+                const QString linkFg = dark ? QStringLiteral("#bfdbfe") : QStringLiteral("#1e40af");
+                linkPill->setStyleSheet(QStringLiteral(
+                                            "QLabel { background: %1; color: %2; border-radius: 4px; "
+                                            "padding: 1px 6px; font-size: 10px; }")
+                                            .arg(linkBg, linkFg));
+                cLayout->addWidget(linkPill);
             }
 
             // Due date pill

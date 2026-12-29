@@ -22,6 +22,21 @@ struct KanbanCard
     QString completedAt;  // ISO-8601 UTC (empty when not done)
     QStringList labelIds;
     QString createdAt;    // ISO-8601 UTC
+    // Optional cross-links to offline projects.json (serialized only when non-empty)
+    QString projectId;
+    QString versionId;
+    QString milestoneId;
+    QString featureId;
+    QString repoId;
+};
+
+struct KanbanCardRef
+{
+    QString boardId;
+    QString boardTitle;
+    QString stackId;
+    QString stackTitle;
+    KanbanCard card;
 };
 
 struct KanbanStack
@@ -75,6 +90,8 @@ public:
     const KanbanLabel *findLabel(const QString &boardId, const QString &idOrTitle) const;
     QString findStackIdForCard(const QString &boardId, const QString &cardId) const;
     QString defaultTargetStackId(const QString &boardId) const;
+    QList<KanbanCardRef> findCardsByProject(const QString &projectId) const;
+    QList<KanbanCardRef> findCardsByFeature(const QString &featureId) const;
 
     // Board mutations
     QString createBoard(const QString &title,
@@ -108,6 +125,13 @@ public:
                     const QString &dueDate,
                     const QStringList &labelIds);
     bool setCardDone(const QString &boardId, const QString &cardId, bool done);
+    bool setCardLinks(const QString &boardId,
+                      const QString &cardId,
+                      const QString &projectId,
+                      const QString &versionId,
+                      const QString &milestoneId,
+                      const QString &featureId,
+                      const QString &repoId);
     bool moveCard(const QString &boardId,
                   const QString &cardId,
                   const QString &targetStackId,
