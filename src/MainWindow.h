@@ -50,6 +50,7 @@ private slots:
     void onScanFinished(int generation, const QString &workspaceRoot, const ProjectList &projects);
     void openSettingsDialog();
     void openBackupCenter(int initialTab = 0);
+    void openForgeBrowser();
     void openConfigViewer();
     void toggleFileMode(bool enabled);
     void toggleRemoteMode(bool enabled);

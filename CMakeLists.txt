@@ -42,6 +42,8 @@ add_library(kore_core STATIC
     src/PendingPushManager.cpp
     src/KanbanManager.h
     src/KanbanManager.cpp
+    src/ForgeApi.h
+    src/ForgeApi.cpp
 )
 
 target_include_directories(kore_core PUBLIC src)
@@ -67,6 +69,8 @@ add_executable(kore
     src/PendingPushDialog.cpp
     src/KanbanDialog.h
     src/KanbanDialog.cpp
+    src/ForgeBrowserDialog.h
+    src/ForgeBrowserDialog.cpp
     src/resources.qrc
 )
 

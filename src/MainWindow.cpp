@@ -3,6 +3,7 @@
 #include "ConfigViewerDialog.h"
 #include "GitConfigManager.h"
 #include "GitRemoteDialog.h"
+#include "ForgeBrowserDialog.h"
 #include "KanbanDialog.h"
 #include "PendingPushDialog.h"
 #include "PendingPushManager.h"
@@ -258,6 +259,10 @@ void MainWindow::buildUi()
     QAction *viewerAction = toolBar->addAction(tr("View Configs"));
     viewerAction->setToolTip(tr("Inspect .zshrc, .bashrc, .gitconfig, ~/.ssh/config, or any file"));
     connect(viewerAction, &QAction::triggered, this, &MainWindow::openConfigViewer);
+
+    QAction *forgeAction = toolBar->addAction(tr("Git Hosting"));
+    forgeAction->setToolTip(tr("Browse projects from authenticated GitHub and GitLab CLI accounts"));
+    connect(forgeAction, &QAction::triggered, this, &MainWindow::openForgeBrowser);
 
     m_fileModeAction = toolBar->addAction(tr("File Mode (F)"));
     m_fileModeAction->setCheckable(true);
@@ -1180,6 +1185,12 @@ void MainWindow::openSettingsDialog()
 void MainWindow::openBackupCenter(int initialTab)
 {
     BackupCenterDialog dialog(m_workspaceRoot, m_projects, initialTab, this);
+    dialog.exec();
+}
+
+void MainWindow::openForgeBrowser()
+{
+    ForgeBrowserDialog dialog(this);
     dialog.exec();
 }
 

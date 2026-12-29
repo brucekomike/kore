@@ -18,6 +18,10 @@ custom folder of your choosing).
 - Repo basics at a glance: on-disk size, last update time (last commit time
   for git repositories, otherwise the most recent file modification), and
   last opened time.
+- **Git Hosting browser**: GitHub and GitLab tabs discover authenticated
+  accounts from the local `gh` and `glab` CLIs, list their repositories or
+  projects, and open selected entries in a browser. Kore does not store or
+  request forge credentials.
 - Each project card has buttons to open it in your configured IDE, CLI, or
   agent IDE. All three commands are configurable via
   **Settings**.
