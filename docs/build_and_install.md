@@ -55,9 +55,18 @@ The build process produces a native macOS application bundle located at:
 Tagged releases are packaged into Linux **AppImages**, which allow for easy distribution and execution without system-wide installation.
 
 ### 4.3 Windows
-Tagged releases provide:
-- A standard Windows `.exe` installer.
-- A portable `.exe` package that includes all necessary Qt runtime dependencies.
+On Windows, building automatically deploys Qt 6 and app-local MSVC CRT DLLs
+into the test output directory (`cmake/DeployWindowsRuntime.cmake`), so `ctest`
+runs directly without adding Qt to `PATH`.
+
+Run `packaging\package-windows.ps1` (or tagged release CI) to build **two**
+self-contained artifacts with bundled Qt and app-local MSVC CRT DLLs (no
+`vc_redist.x64.exe`):
+- `kore-windows.exe`: unified Inno Setup 6 installer supporting **System-wide
+  (All Users)**, **Per-user (Current User)**, and **Portable** extraction
+  (`/PORTABLE` flag or wizard mode page; no shortcuts, registry entries, or
+  uninstaller).
+- `kore-windows-monolithic.exe`: single-file self-extracting launcher.
 
 ## 5. Troubleshooting
 

@@ -70,9 +70,13 @@ ctest --output-on-failure
 
 On macOS, the application is generated as `build/kore.app`.
 
-Tagged releases build a Linux AppImage, a macOS DMG, a Windows `.exe`
-installer, and a Windows portable `.exe` package. The Windows artifacts bundle
-the executable and Qt runtime dependencies.
+Tagged releases build a Linux AppImage, a macOS DMG, and two Windows
+artifacts: a unified `.exe` installer (`kore-windows.exe` with System-wide,
+Per-user, and Portable options) and a monolithic single-file `.exe`
+(`kore-windows-monolithic.exe`). Both Windows artifacts bundle the Qt and
+app-local MSVC CRT runtime DLLs directly (no separate `vc_redist.x64.exe`).
+Windows test builds also deploy the required Qt and MSVC CRT DLLs into the
+test output directory so `ctest` runs without modifying `PATH`.
 The Linux AppImage includes the desktop file and icon metadata, and can run
 without installing files into system XDG directories.
 

@@ -26,15 +26,14 @@ jobs:
           cmake_ver="$(grep -E '^project\(kore VERSION [0-9]+\.[0-9]+\.[0-9]+' CMakeLists.txt | sed -E 's/.*VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
           cpp_ver="$(grep -E 'setApplicationVersion\(QStringLiteral\("[0-9]+\.[0-9]+\.[0-9]+"\)\)' src/main.cpp | sed -E 's/.*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')"
           installer_ver="$(grep -E '^\s*#define MyAppVersion "[0-9]+\.[0-9]+\.[0-9]+"' packaging/kore-installer.iss | sed -E 's/.*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')"
-          portable_ver="$(grep -E '^\s*#define MyAppVersion "[0-9]+\.[0-9]+\.[0-9]+"' packaging/kore-portable.iss | sed -E 's/.*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')"
 
-          if [[ -z "${cmake_ver}" || -z "${cpp_ver}" || -z "${installer_ver}" || -z "${portable_ver}" ]]; then
-            echo "Error: could not extract version from all files (cmake='${cmake_ver}', cpp='${cpp_ver}', installer='${installer_ver}', portable='${portable_ver}')." >&2
+          if [[ -z "${cmake_ver}" || -z "${cpp_ver}" || -z "${installer_ver}" ]]; then
+            echo "Error: could not extract version from all files (cmake='${cmake_ver}', cpp='${cpp_ver}', installer='${installer_ver}')." >&2
             exit 1
           fi
 
-          if [[ "${cmake_ver}" != "${cpp_ver}" || "${cmake_ver}" != "${installer_ver}" || "${cmake_ver}" != "${portable_ver}" ]]; then
-            echo "Error: version mismatch (CMakeLists.txt='${cmake_ver}', src/main.cpp='${cpp_ver}', kore-installer.iss='${installer_ver}', kore-portable.iss='${portable_ver}')." >&2
+          if [[ "${cmake_ver}" != "${cpp_ver}" || "${cmake_ver}" != "${installer_ver}" ]]; then
+            echo "Error: version mismatch (CMakeLists.txt='${cmake_ver}', src/main.cpp='${cpp_ver}', kore-installer.iss='${installer_ver}')." >&2
             exit 1
           fi
 
@@ -114,13 +113,15 @@ jobs:
           path: kore-macos.dmg
 
   windows:
-    name: Windows single exe
+    name: Windows installer & monolithic exe
     needs: validate-version
     runs-on: windows-2022
     env:
       VERSION: ${{ needs.validate-version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - name: Configure MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --yes --no-progress
@@ -134,79 +135,21 @@ jobs:
         run: cmake -B build -S .; cmake --build build --config Release
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
-      - name: Install bundled application
+      - name: Package Windows artifacts
         shell: pwsh
         run: |
-          $stagingDir = Join-Path $PWD "staging"
-          cmake --install build --prefix $stagingDir --config Release
-          $windeployqt = $null
-          $candidates = @()
-          if ($env:Qt6_DIR) {
-            $candidates += Join-Path $env:Qt6_DIR "..\..\bin\windeployqt.exe"
-          }
-          if ($env:QT_ROOT_DIR) {
-            $candidates += Join-Path $env:QT_ROOT_DIR "bin\windeployqt.exe"
-          }
-          $cacheFile = Join-Path $PWD "build\CMakeCache.txt"
-          if (Test-Path $cacheFile) {
-            $cacheLine = Select-String -Path $cacheFile -Pattern '^Qt6_DIR:PATH=(.+)$' | Select-Object -First 1
-            if ($cacheLine) {
-              $qtDirFromCache = $cacheLine.Matches[0].Groups[1].Value.Trim()
-              $candidates += Join-Path $qtDirFromCache "..\..\bin\windeployqt.exe"
-            }
-          }
-          foreach ($candidate in $candidates) {
-            if (Test-Path $candidate) {
-              $windeployqt = $candidate
-              break
-            }
-          }
-          if (-not $windeployqt) {
-            $cmd = Get-Command windeployqt.exe -ErrorAction SilentlyContinue
-            if ($cmd) { $windeployqt = $cmd.Source }
-          }
-          if (-not $windeployqt -or -not (Test-Path $windeployqt)) {
-            throw "windeployqt.exe not found (checked Qt6_DIR='$env:Qt6_DIR', QT_ROOT_DIR='$env:QT_ROOT_DIR', CMakeCache.txt, and PATH)"
-          }
-          $appExe = Join-Path $stagingDir "kore.exe"
-          if (-not (Test-Path $appExe)) {
-            throw "Expected staged executable was not found: $appExe"
-          }
-          & $windeployqt --no-translations --release --dir $stagingDir $appExe
-      - name: Package application
-        shell: pwsh
-        run: |
-          $stagingDir = Join-Path $PWD "staging"
-          $outputDir = $PWD.Path
-          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            throw "Inno Setup compiler not found: $iscc"
-          }
-          & $iscc "/DMyAppVersion=${env:VERSION}" "/DSourceDir=$stagingDir" "/DOutputDir=$outputDir" "packaging\kore-installer.iss"
-          $installerPath = Join-Path $outputDir "kore-windows.exe"
-          if (-not (Test-Path $installerPath)) {
-            throw "Expected installer was not generated: $installerPath"
-          }
-      - name: Package portable executable
-        shell: pwsh
-        run: |
-          $stagingDir = Join-Path $PWD "staging"
-          $outputDir = $PWD.Path
-          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            throw "Inno Setup compiler not found: $iscc"
-          }
-          & $iscc "/DMyAppVersion=${env:VERSION}" "/DSourceDir=$stagingDir" "/DOutputDir=$outputDir" "packaging\kore-portable.iss"
-          $portablePath = Join-Path $outputDir "kore-windows-portable.exe"
-          if (-not (Test-Path $portablePath)) {
-            throw "Expected portable executable was not generated: $portablePath"
-          }
+          .\packaging\package-windows.ps1 `
+            -BuildDir build `
+            -StagingDir staging `
+            -OutputDir $PWD.Path `
+            -Config Release `
+            -Version $env:VERSION
       - uses: actions/upload-artifact@v4
         with:
           name: kore-windows
           path: |
             kore-windows.exe
-            kore-windows-portable.exe
+            kore-windows-monolithic.exe
 
   publish:
     name: Publish release
