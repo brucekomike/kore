@@ -452,8 +452,14 @@ QString ProjectPlanManager::storagePathFromKanbanPath(const QString &kanbanPath)
     if (trimmed.isEmpty()) {
         return defaultStoragePath();
     }
-    const QFileInfo fi(trimmed);
-    return QDir::cleanPath(QDir(fi.absolutePath()).filePath(QStringLiteral("projects.json")));
+    const QString cleaned = QDir::cleanPath(trimmed);
+    const QFileInfo fi(cleaned);
+    const bool isWindowsDrivePath = cleaned.size() >= 3
+        && cleaned[0].isLetter()
+        && cleaned[1] == QLatin1Char(':')
+        && cleaned[2] == QLatin1Char('/');
+    const QString dirPath = isWindowsDrivePath ? fi.path() : fi.absolutePath();
+    return QDir::cleanPath(QDir(dirPath).filePath(QStringLiteral("projects.json")));
 }
 
 QString ProjectPlanManager::slugify(const QString &text, const QString &fallback)

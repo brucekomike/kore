@@ -20,6 +20,8 @@ jobs:
       - name: Build
         run: cmake -B build -S . && cmake --build build
       - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir build --output-on-failure
       - name: Validate AppImage packaging
         run: |
@@ -55,7 +57,7 @@ jobs:
               apt-get install --yes cmake g++ qt6-base-dev qt6-base-dev-tools
               cmake -B build -S .
               cmake --build build
-              ctest --test-dir build --output-on-failure
+              QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
             '
 
   windows:
@@ -85,4 +87,6 @@ jobs:
       - name: Build
         run: cmake -B build -S . -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" && cmake --build build
       - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir build --output-on-failure
